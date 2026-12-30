@@ -14,7 +14,7 @@ import { dispatch, relayDispatch } from "./router/dispatch";
 import { resolveCall } from "./router/resolve";
 import { forgetPreview, ownsPreview, previewKey } from "./router/previews";
 import { openProviderScope, openWorkflowScope } from "./router/provider";
-import { acceptsInboxScope, bindCall, captureInboxScope, matchesWorkflowScope, operationWindowId, sessionMounted, type InboxScope, type WorkflowBinding } from "./router/scope";
+import { acceptsInboxScope, acceptsWorkflowPublication, bindCall, captureInboxScope, operationWindowId, sessionMounted, type InboxScope, type WorkflowBinding } from "./router/scope";
 import type { AgentConnectionsProps, BindingHost, DispatchContext, PairedRelay, Preview, Review } from "./router/types";
 import { useRelayConnection } from "./useRelayConnection";
 import { LocalMcpPanel } from "./LocalMcpPanel";
@@ -138,7 +138,7 @@ export function AgentConnections(props: AgentConnectionsProps) {
   useLayoutEffect(() => {
     const delivered = acceptsInboxScope(inboxScope, provider.current, props.model);
     const workflow = workflowProvider.current;
-    const workflowScope = workflow && workflow.controller === provider.current && matchesWorkflowScope(workflow, bindingHost.readLatest());
+    const workflowScope = workflow && workflow.controller === provider.current && acceptsWorkflowPublication(workflow, bindingHost.readLatest());
     if (!delivered && !workflowScope && selfContextChange.current !== provider.current) provider.current?.abort();
     if (workspaceAction && workspaceAction.key !== props.model.scopeKey) setWorkspaceAction(undefined);
     if (staged.current && staged.current.scopeKey !== previewKey(staged.current, props.model)) discard();

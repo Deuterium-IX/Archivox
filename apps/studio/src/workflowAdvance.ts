@@ -1,13 +1,16 @@
 import { defaultWorkflowMaxRetries, maxWorkflowRetries } from "../../../packages/core/src/workflow.ts";
 import { isWorkflowInstance } from "../../../packages/core/src/workflowGraph.ts";
 import { integerInRange } from "../../../packages/core/src/workflowNumbers.ts";
-import { isWorkflowObject as record, matchingFields } from "../../../packages/core/src/workflowGeometry.ts";
+import { isWorkflowObject as record, matchingFields, sameWorkflowValue } from "../../../packages/core/src/workflowGeometry.ts";
 import { replicationCheckLimit } from "../../../packages/core/src/workflowReplicationValidation.ts";
 import type { WorkflowNodeAgentContract } from "../../../packages/core/src/workflowModules/types.ts";
 import { workflowStorageStop, type WorkflowCall, type WorkflowCaller } from "./workflowEndpoint.ts";
+import type { ConfirmedBuildContext } from "./agent/buildSnapshot.ts";
+import type { ConfirmedSceneWrite, ProjectSceneBinding } from "./projectWriteSet.ts";
 
 type Wire = Record<string, unknown>;
-type StageBinding = { projectId: string; contextRevision: number; selectionKey?: string };
+type StageBinding = { projectId: string; contextRevision: number; selectionKey?: string;
+  head?: object; writer?: AbortSignal };
 export type WorkflowAdvanceCommand = { nodeId: string; action: "execute" | "configure" | "approve" | "rerun"; operation?: string };
 export type WorkflowAdvanceStep = {
   expectedProjectId: string; expectedRevision: number; expectedContextRevision: number;
@@ -55,20 +58,70 @@ const sameCommand = (a: WorkflowAdvanceCommand, b: WorkflowAdvanceCommand) =>
 const sameScope = (a: StageBinding, b: StageBinding) =>
   matchingFields(a, b, ["projectId", "contextRevision", "selectionKey"]);
 
+type BoardStageBinding = ReturnType<typeof workflowBoardAdvanceScope>;
+// Only the local refresh can bind the returned receipt object to these two scopes.
+const boardExpansions = new WeakMap<Wire, { before: BoardStageBinding; after: BoardStageBinding; provider?: AbortSignal }>();
+
+export function isLayoutApproval(args: Wire) {
+  return args.action === "approve" && record(args.input) && args.input.operation === "G1";
+}
+
+export function workflowBoardAdvanceScope(context: ConfirmedBuildContext, writer: AbortSignal | undefined) {
+  const { projectId, contextRevision, selectionRevision, projectScene } = context;
+  return { projectId, contextRevision, selectionKey: String(selectionRevision), head: projectScene.head, writer };
+}
+
+/** Called with the exact scene write installed by this G1 request's locked refresh. */
+export function confirmWorkflowBoardExpansion(reply: Wire, args: Wire, write: ConfirmedSceneWrite,
+  before: ConfirmedBuildContext, read: () => ConfirmedBuildContext, writer: AbortSignal, provider?: AbortSignal) {
+  const { run } = reply;
+  const { expectedRunVersion } = args;
+  const { width, length, height } = write.head.summary.size;
+  if (!isLayoutApproval(args) ||
+      width !== before.size.width || length !== before.size.length || height <= before.size.height ||
+      !record(run) || run.preset !== "replication" || run.humanApproval !== false ||
+      run.runId !== args.runId || typeof expectedRunVersion !== "number" || run.runVersion !== expectedRunVersion + 1) return;
+  const after = read();
+  if (after.projectScene.head !== write.head || reply.revision !== after.revision || reply.contextRevision !== after.contextRevision ||
+      after.revision !== before.revision + 1 || after.selectionRevision !== before.selectionRevision + 1 ||
+      !matchingFields(before, after, ["projectId", "canvasSelectionKey", "sharedSelection", "writeRange", "writeMask",
+        "reference", "unitScope", "finished", "blockCatalog", "templateDataVersion"])) return;
+  const protection = write.patch.workflow;
+  if (protection && (!(["shellLock", "scopeLock", "importedShellMarker", "interiorPlan", "ownership"] as const).every(key =>
+    sameWorkflowValue(protection.before[key], protection.after[key])) ||
+    !sameWorkflowValue(protection.before.interior?.permits, protection.after.interior?.permits))) return;
+  boardExpansions.set(reply, { before: workflowBoardAdvanceScope(before, writer), after: workflowBoardAdvanceScope(after, writer), provider });
+}
+
+type PublishedSelection = ProjectSceneBinding & Pick<ConfirmedBuildContext, "selectionRevision">;
+
+export function confirmsProviderExpansion(reply: unknown, signal: AbortSignal, before: PublishedSelection, after: PublishedSelection) {
+  const expansion = record(reply) && boardExpansions.get(reply);
+  return expansion && expansion.provider === signal && !signal.aborted && !expansion.after.writer?.aborted &&
+    expansion.before.head === before.projectScene?.head && expansion.after.head === after.projectScene?.head &&
+    expansion.before.selectionKey === String(before.selectionRevision) && expansion.after.selectionKey === String(after.selectionRevision);
+}
+
+function matchesBoardExpansion(before: StageBinding, current: StageBinding, reply: Wire) {
+  const expansion = boardExpansions.get(reply);
+  return expansion && !expansion.provider && !current.writer?.aborted && sameScope(before, expansion.before) && sameScope(current, expansion.after) &&
+    matchingFields(before, expansion.before, ["head", "writer"]) && matchingFields(current, expansion.after, ["head", "writer"]);
+}
+
 export function workflowAdvanceTransport(call: WorkflowCall, caller: WorkflowCaller, readScope?: () => StageBinding) {
   let start = readScope?.();
   function verify() {
     if (start && readScope && !sameScope(start, readScope())) throw conflict();
   }
-  function accept(state: Wire) {
+  function accept(state: Wire, ownStep = false) {
     const error = workflowReplyError(state.error);
     if (error) throw error;
-    start = acceptWrittenScope(start, readScope?.(), state);
+    start = acceptWrittenScope(start, readScope?.(), state, ownStep && caller === "user");
     verify();
     return state;
   }
   return {
-    accept,
+    accept: (state: Wire) => accept(state),
     async read(signal: AbortSignal, query: Wire = {}) {
       signal.throwIfAborted();
       verify();
@@ -84,15 +137,16 @@ export function workflowAdvanceTransport(call: WorkflowCall, caller: WorkflowCal
       verify();
       const state = await call("workflow.step", { ...args, compact: false }, caller, signal);
       signal.throwIfAborted();
-      return accept(state);
+      return accept(state, true);
     },
   };
 }
 
-function acceptWrittenScope(before: StageBinding | undefined, current: StageBinding | undefined, reply: Wire) {
+function acceptWrittenScope(before: StageBinding | undefined, current: StageBinding | undefined, reply: Wire, boardStep: boolean) {
   if (!before || !current || !record(reply.guards) ||
-      !matchingFields(before, current, ["projectId", "selectionKey"]) ||
+      before.projectId !== current.projectId ||
       reply.guards.projectId !== current.projectId || reply.guards.contextRevision !== current.contextRevision) return before;
+  if (before.selectionKey !== current.selectionKey && !(boardStep && matchesBoardExpansion(before, current, reply))) return before;
   return current;
 }
 

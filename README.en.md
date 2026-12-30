@@ -29,13 +29,15 @@ Connect **Claude Code, Codex, Antigravity**, or any MCP-compatible coding agent.
 
 ### 1. Download & Install
 
+**What’s new in 2.1.1** The desktop app waits for confirmation before exporting a schematic that may lose data. File operations run in submission order. This update also fixes automatic framing and texture bleeding on the canvas, and protects workflow shell blocks when an agent moves through project history.
+
 Grab the package for your platform from [GitHub Releases](https://github.com/ariamather/Archivox/releases/latest) (the **desktop app** is recommended for its built-in local MCP relay and native SQLite project store):
 
 | Platform | Package | Notes |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `Archivox_2.1.0_aarch64.dmg` | Verify `SHA256SUMS`, mount the disk image, and drag to Applications. |
-| **Windows (x64 Installer)** | `Archivox_2.1.0_x64-setup.exe` | Standard installer with bundled local MCP relay. |
-| **Windows (x64 Portable)** | `Archivox_2.1.0_x64-portable.zip` | Extract and run without installation. |
+| **macOS (Apple Silicon)** | `Archivox_2.1.1_aarch64.dmg` | Verify `SHA256SUMS`, mount the disk image, and drag to Applications. |
+| **Windows (x64 Installer)** | `Archivox_2.1.1_x64-setup.exe` | Standard installer with bundled local MCP relay. |
+| **Windows (x64 Portable)** | `Archivox_2.1.1_x64-portable.zip` | Extract and run without installation. |
 | **Web (Self-Hosted)** | `candidate-web.zip` | Static bundle or local server (`http://127.0.0.1:4194/` by default). |
 
 <details>

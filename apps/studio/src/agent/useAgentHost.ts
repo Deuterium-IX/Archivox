@@ -105,6 +105,7 @@ function connectionModel(buildContext: LiveBuildContext, editor: AgentEditor, ca
     buildContext,
     selectionName: agentRange ? part?.name ?? "当前选区" : undefined,
     selectionKey: rangeKey,
+    canvasSelectionKey: editor.selection.canvasSelectionKey,
     scopeKey: revision + ":" + contextRevision + ":" + rangeKey,
     componentView: { hidden, isolated, selected: id },
     materialScene: { catalog, maxLayer: mode === "plan" ? layer : null,

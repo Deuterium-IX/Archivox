@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
 import { newProjectSize } from "../scene";
+import { confirmAction } from "../confirmAction.ts";
 import { listProjectStorage, openProjectStorageEntry, removeProject, setProjectArchived } from "../storage.ts";
 import { readProjectHead } from "../projectStore/session.ts";
 import { perf } from "../perf.ts";
@@ -199,8 +200,9 @@ export function useProjectLibrary({ session, state: { noteReadOnly, updateProjec
 
   function deleteProject(row: LibraryRow) {
     if (projectActionsLocked() || !row.archived) return;
-    if (!window.confirm("永久删除「" + row.title + "」及其本机素材和任务记录？")) return;
     mutateLibrary("正在删除工程", async scope => {
+      if (!await confirmAction("永久删除「" + row.title + "」及其本机素材和任务记录？")) return;
+      checkProjectLiveScope(scope);
       const write = await writeScope(row, { kind: "delete" }, scope);
       if (!write) return;
       await removeProject(row.id, row.generation, write);

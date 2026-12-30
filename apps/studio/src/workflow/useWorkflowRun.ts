@@ -1,5 +1,6 @@
 import { flushSync } from "react-dom";
 import { sameUnitVersion } from "../../../../packages/agent-tools/src/unit-binding.ts";
+import type { ConfirmedBuildContext } from "../agent/buildSnapshot.ts";
 import type { Publication } from "../confirmedReadPin.ts";
 import { readPublishedWorkflow } from "../workflowPinnedGet.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -8,9 +9,9 @@ import { sessionCandidateRead } from "../workflowCandidateRead.ts";
 import { projectDocumentScope, checkProjectLiveScope } from "../projectStore/scope.ts";
 import { bindWorkflowExecutionRoute, verifyWorkflowDelivery } from "../projectStore/workflowWrites.ts";
 import { listenForProjectUpdates, type useProjectSession } from "../project/useProjectSession.ts";
-import type { ConfirmedSceneWrite, ProjectSceneBinding } from "../projectWriteSet.ts";
+import { confirmWorkflowBoardExpansion, workflowBoardAdvanceScope } from "../workflowAdvance.ts";
 import { isWorkflowMutation, type WorkflowCall, type WorkflowHost } from "../workflowEndpoint.ts";
-import { matchesSavedHead } from "../projectWriteSet.ts";
+import { matchesSavedHead, projectPatchPredecessor, type ConfirmedSceneWrite } from "../projectWriteSet.ts";
 import type { WorkflowServiceHost } from "../workflowReplicationServiceView.ts";
 import { workflowHasRunningStage } from "../workflowRunGraph.ts";
 import type { FloorScene } from "../WorkflowFloorPicker.tsx";
@@ -21,7 +22,7 @@ const workflowUpdates = "voxel-workflow-update";
 const loading: WorkflowRunRead = { status: "loading" };
 type CompletedRead = Exclude<WorkflowRunRead, { status: "loading" }>;
 export type WorkflowSession = NonNullable<ReturnType<typeof useProjectSession>["handle"]>;
-export type ReadWorkflowBuild = (sessionId: string, allowBusy?: boolean) => BuildContext & ProjectSceneBinding & { selectionRevision: number };
+export type ReadWorkflowBuild = (sessionId: string, allowBusy?: boolean) => ConfirmedBuildContext;
 
 function workflowSignal(session: AbortSignal, call = session) {
   return AbortSignal.any([session, call]);
@@ -153,6 +154,7 @@ export function useWorkflowRun({ projectId, handle, acquireRead, readBoundBuild,
     const operation = writing ? handle.beginOperation("正在保存工作流", { saving: true }) : undefined;
     const writer = operation ?? handle.bindWriter();
     let refreshedHead: ReturnType<WorkflowSession["readConfirmed"]>["head"] | undefined;
+    let ownWrite: ConfirmedSceneWrite | undefined;
     const read = () => {
       writer.verify();
       return readBuild(writing);
@@ -177,6 +179,7 @@ export function useWorkflowRun({ projectId, handle, acquireRead, readBoundBuild,
         const { head } = handle.readConfirmed(true);
         if (change && !matchesSavedHead(head, change.head)) throw new Error("工程已更新，请重新读取工作流。");
         refreshedHead = head;
+        if (change && !change.rebase && head === change.head && projectPatchPredecessor(context.projectScene.head, change)) ownWrite = change;
       },
       render: async (spec, blocks, renderSignal) => {
         const live = read();
@@ -194,6 +197,9 @@ export function useWorkflowRun({ projectId, handle, acquireRead, readBoundBuild,
       const result = await executeWorkflowTool(service, name, args, caller, writing ? signal : actionSignal, owner, mutation, windowId, route);
       verifyWorkflowDelivery(result, signal, { signal: actionSignal, verifyCurrent: writer.verify },
         () => handle.readConfirmed(true).head, refreshedHead);
+      if (ownWrite && (caller === "user" || caller === "provider" && signal) && name === "workflow.step" && operation?.isCurrent()) {
+        confirmWorkflowBoardExpansion(result, args, ownWrite, context, read, writerSignal, caller === "provider" ? signal : undefined);
+      }
       return result;
     } finally {
       if (operation) {
@@ -209,8 +215,8 @@ export function useWorkflowRun({ projectId, handle, acquireRead, readBoundBuild,
   }
 
   function readAdvanceScope() {
-    const { projectId, contextRevision, selectionRevision } = bindBuild().readBuild();
-    return { projectId, contextRevision, selectionKey: String(selectionRevision) };
+    const { handle, readBuild } = bindBuild();
+    return workflowBoardAdvanceScope(readBuild(), handle.writerSignal);
   }
 
   async function unlock(onUnlocked: () => void) {

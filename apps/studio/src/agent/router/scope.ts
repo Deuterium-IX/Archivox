@@ -1,6 +1,7 @@
 import type { ScopedEditContext } from "../../../../../packages/agent-tools/src/index.ts";
 import { isWorkflowObject } from "../../../../../packages/core/src/workflowGeometry.ts";
 import type { RelayCallTransfer } from "../../agentRelayCalls.ts";
+import { confirmsProviderExpansion } from "../../workflowAdvance.ts";
 import type { BuildContext } from "../../buildContext.ts";
 import type { BindingHost, CallIntent, PairedRelay, RelayHandoff, RouteModel, ToolCall, Workspace } from "./types.ts";
 
@@ -35,12 +36,22 @@ export function bindCall(host: BindingHost, source: string | PairedRelay, intent
   signal?.throwIfAborted();
   let transfer: NonNullable<RelayHandoff["current"]> | undefined;
 
-  function verify() {
-    signal?.throwIfAborted();
+  function verifyBinding() {
     if (!sessionMounted(host, session)) throw new Error("工程已切换，请重新连接。");
     const current = host.readLatest();
     if (!local) assertRelay(host, relay, current);
     return current;
+  }
+
+  function verify() {
+    signal?.throwIfAborted();
+    return verifyBinding();
+  }
+
+  function verifyWorkflowCancellation(reason: unknown, projectId: string) {
+    ownerSignal?.throwIfAborted();
+    if (!requestSignal?.aborted || !Object.is(requestSignal.reason, reason) ||
+        verifyBinding().model.buildContext.projectId !== projectId) throw new Error("工作流请求的授权已变化，请重新读取。");
   }
 
   function transferTo(target: string) {
@@ -69,7 +80,7 @@ export function bindCall(host: BindingHost, source: string | PairedRelay, intent
   }
 
   return { owner, local, session, connection: relay, operationWindowId: operationWindowId(session, relay),
-    signal, intent, verify, transferTo, cancelTransfer, transferred };
+    signal, intent, verify, verifyWorkflowCancellation, transferTo, cancelTransfer, transferred };
 }
 
 export function context(call: ToolCall) {
@@ -88,11 +99,41 @@ export function verifyCurrentScope(call: ToolCall, previous: ScopedEditContext) 
   }
 }
 
-export type WorkflowBinding = { session: string; contextRevision: number; selectionKey: string };
+export type WorkflowBinding = { session: string; contextRevision: number; selectionKey: string; expanding?: RouteModel };
 
 export function matchesWorkflowScope(binding: WorkflowBinding, workspace: Workspace) {
   const { session, model: { buildContext, selectionKey } } = workspace;
   return binding.session === session && binding.contextRevision === buildContext.contextRevision && binding.selectionKey === selectionKey;
+}
+
+// React publishes the resized viewport before the step returns. Only defer the
+// cancellation here. Callers still need the original binding until delivery.
+export function acceptsWorkflowPublication(binding: WorkflowBinding, workspace: Workspace) {
+  if (matchesWorkflowScope(binding, workspace)) return true;
+  const start = binding.expanding;
+  const { session, model: { buildContext: now, canvasSelectionKey } } = workspace;
+  if (!start) return false;
+  const before = start.buildContext;
+  return binding.session === session && binding.contextRevision === now.contextRevision &&
+    before.projectId === now.projectId && before.revision + 1 === now.revision && start.canvasSelectionKey === canvasSelectionKey &&
+    before.size.height < now.size.height && before.size.width === now.size.width && before.size.length === now.size.length;
+}
+
+export async function captureWorkflowExpansion(binding: WorkflowBinding, call: ToolCall, run: () => Promise<unknown>) {
+  const start = call.verify();
+  const before = start.tools.read(call.session);
+  binding.expanding = start.model;
+  try {
+    const reply = await run();
+    const current = call.verify();
+    if (!matchesWorkflowScope(binding, current) && acceptsWorkflowPublication(binding, current) && call.signal &&
+        confirmsProviderExpansion(reply, call.signal, before, current.tools.read(call.session))) {
+      binding.selectionKey = current.model.selectionKey;
+    }
+    return reply;
+  } finally {
+    delete binding.expanding;
+  }
 }
 
 export function verifyWorkflowScope(binding: WorkflowBinding, projectId: string, call: ToolCall) {

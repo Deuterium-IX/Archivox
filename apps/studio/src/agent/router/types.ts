@@ -33,6 +33,7 @@ import type { WorkflowRenderScene } from "../../workflowRender.ts";
 export type RouteModel = {
   buildContext: BuildContext;
   selectionKey: string;
+  canvasSelectionKey: string;
   scopeKey: string;
   componentView: { hidden: readonly string[]; isolated?: string; selected?: string };
   materialScene: Pick<AgentMaterialScene, "catalog" | "filter" | "maxLayer">;
@@ -154,6 +155,7 @@ export type ToolCall = {
   signal?: AbortSignal;
   intent: CallIntent;
   verify: () => Workspace;
+  verifyWorkflowCancellation?: (reason: unknown, projectId: string) => void;
   transferTo: (target: string) => void;
   cancelTransfer: () => void;
   transferred: () => boolean;

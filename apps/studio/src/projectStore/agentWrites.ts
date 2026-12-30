@@ -748,6 +748,10 @@ async function submitAgentEdit(attempt: AgentEditAttempt, head: ProjectHead, aut
   const prepare = () => ops.prepareEdit(head, edit, scope, retain);
   let write;
   try {
+    // Strict replication already rejects Agent moves at the record transition gate.
+    if (edit.kind === "move" && head.summary.workflowMode !== "strict_replication") {
+      await agentShellWriteGuard(ops, head, activeWorkflow, edit.patch!, history!, scope);
+    }
     write = await prepare();
   } catch (error) {
     const winner = await replayWinner();

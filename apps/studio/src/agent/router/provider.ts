@@ -6,7 +6,8 @@ import { bindProviderProposal, toolLeaf, wireCall } from "../../../../relay/cata
 import { dispatch } from "./dispatch.ts";
 import { selectionSummary } from "./inspection.ts";
 import { resolveCall } from "./resolve.ts";
-import { bindCall, context, verifyCurrentScope, verifyWorkflowScope, type WorkflowBinding } from "./scope.ts";
+import { isLayoutApproval } from "../../workflowAdvance.ts";
+import { bindCall, captureWorkflowExpansion, context, verifyCurrentScope, verifyWorkflowScope, type WorkflowBinding } from "./scope.ts";
 import type { BindingHost, DispatchContext, ModelContext, Review } from "./types.ts";
 import type { DesktopAgentEvent } from "../../projectStore/desktopAdapter.ts";
 
@@ -68,7 +69,10 @@ export function openWorkflowScope(host: BindingHost, router: DispatchContext, co
   async function run(name: string, args: Record<string, unknown>, signal?: AbortSignal, create = false, desktopEvent?: DesktopAgentEvent) {
     currentWorkspace();
     const invocation = { ...bindCall(host, host.providerOwner, create ? { kind: "workflowCreate" } : intent, signal), desktopEvent };
-    const result = await dispatch(router, resolveCall(invocation, name, args));
+    const resolved = resolveCall(invocation, name, args);
+    const send = () => dispatch(router, resolved);
+    const result = resolved.leaf.id === "workflow.step" && isLayoutApproval(resolved.args) && signal === controller.signal
+      ? await captureWorkflowExpansion(binding, invocation, send) : await send();
     currentWorkspace();
     return result;
   }

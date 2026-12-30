@@ -433,8 +433,10 @@ export function useEditorState({ session, title, dismissDialog, isKeyboardBlocke
     return { min: point, max: point };
   }, [region, selected, layer]);
   const selectionKind = marked?.kind ?? (area ? "area" : selected ? "cell" : null);
-  const rangeKey = useMemo(() => JSON.stringify([viewportKey, layer === height, selectionKind, partId, agentRange,
-    mask ? Array.from(mask).sort() : null]), [viewportKey, layer, height, selectionKind, partId, agentRange, mask]);
+  const canvasSelection = useMemo(() => [layer === height, selectionKind, partId, agentRange,
+    mask ? Array.from(mask).sort() : null], [layer, height, selectionKind, partId, agentRange, mask]);
+  const rangeKey = useMemo(() => JSON.stringify([viewportKey, ...canvasSelection]), [viewportKey, canvasSelection]);
+  const canvasSelectionKey = useMemo(() => JSON.stringify(canvasSelection), [canvasSelection]);
   const currentBuildSelection: BuildSelection | null = marked?.kind === "blocks" && marked.positions.length ? marked
     : agentRange ? { kind: "box", ...agentRange } : null;
   const livePolicy = useEditorLivePolicy(sessionHandle, { selection: region ?? null, selectionMask: mask });
@@ -634,7 +636,7 @@ export function useEditorState({ session, title, dismissDialog, isKeyboardBlocke
   return {
     query, circuit, perfToken, projectSession, toolsDisabled, editingDisabled, livePolicy,
     selection: { selected, selectedPosition, area, hover, marked, sharedSelection, endLayer, focused, region, mask, asset: selection,
-      viewSelection, agentRange, rangeKey, currentBuildSelection },
+      viewSelection, agentRange, rangeKey, canvasSelectionKey, currentBuildSelection },
     view: { mode: view, layer, maxLayer, tool, brush, ghost, side, freeView, clip, cut, structureView,
       filter, listedLayers, wholeLedger, settings },
     parts: { all: parts, selected: selectedPart, id: partId, hidden, isolated, agentIsolated },

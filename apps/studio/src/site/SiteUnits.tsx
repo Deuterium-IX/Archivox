@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { DEFAULT_V6_FILE_LIMITS, openProject } from "../../../../packages/project-file/src/index.ts";
 import { add, envelope, proposeLayout, sceneTree, sub, type SiteStore, type UnitEntry, type XYZ } from "../../../../packages/masterplan/src/index.ts";
 import { getNativeBridge } from "../nativeBridge.ts";
+import { confirmAction } from "../confirmAction.ts";
+import { checkProjectLiveScope } from "../projectStore/scope.ts";
 import { openNativeProjectSink, openWebProjectSink, webProjectSource } from "../projectStore/streams.ts";
 import { readBrowserFile, previewBlueprintFile, studioFileName } from "../projectFiles.ts";
 import { blueprintUnit, forkUnit, unitContext } from "./exchange.ts";
@@ -37,10 +39,15 @@ function Placement({ site, store, unit }: { site: SiteWorkspace; store: SiteStor
     });
   }
   function reimport(replace: boolean) {
-    site.change(async (next, { signal }) => {
-      const opened = await openProject(webProjectSource(file!,signal),DEFAULT_V6_FILE_LIMITS,signal);
+    if (!file) return;
+    site.change(async (next, scope) => {
+      if (replace && !await confirmAction("替换此单元的已确认工程和历史？")) return;
+      checkProjectLiveScope(scope);
+      const { signal } = scope;
+      const opened = await openProject(webProjectSource(file,signal),DEFAULT_V6_FILE_LIMITS,signal);
       if (opened.version !== 6) throw new Error("请使用带 SiteLink 的 v6 工程包。");
       try {
+        checkProjectLiveScope(scope);
         if (opened.readonlyReason) throw new Error(opened.readonlyReason);
         if (opened.slots["site.json"]?.unitId !== unit.id) throw new Error("请先选中抽出此文件的单元。");
         await next.reimport(opened, replace ? { replace: next.binding(unit.id) } : { fork: forkUnit(unit,position) });
@@ -66,7 +73,7 @@ function Placement({ site, store, unit }: { site: SiteWorkspace; store: SiteStor
       <input aria-label="选择回导工程" type="file" accept=".voxelproj" onChange={e => choose(e.target.files?.[0])} />
       <div className="site-row">
         <button disabled={!file} onClick={() => reimport(false)}>在上述原点分叉</button>
-        <button disabled={!file} onClick={() => { if (window.confirm("替换此单元的已确认工程和历史？")) reimport(true); }}>替换原单元</button>
+        <button disabled={!file} onClick={() => reimport(true)}>替换原单元</button>
       </div>
     </details>
   </div>;

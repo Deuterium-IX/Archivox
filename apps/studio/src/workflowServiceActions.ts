@@ -13,7 +13,7 @@ import { fields, integer, string, strings } from "./workflowArtifacts.ts";
 import { WorkflowInputError, WorkflowStorageError, workflowInputErrorDetails } from "./workflowEndpoint.ts";
 import { workflowConstructionBaseline } from "./workflowConstructionBaseline.ts";
 import { executeWorkflowNode, exteriorProgramJob, getCandidate, validateAuthoredInput } from "./workflowExecution.ts";
-import { commitWorkflowExecution, type WorkflowExecutionWriteScope } from "./projectStore/workflowWrites.ts";
+import { commitWorkflowExecution, type WorkflowExecutionWriteScope, type WorkflowPublicationCheck } from "./projectStore/workflowWrites.ts";
 import {
   executionReceipt, verifyWorkflowHost, workflowConflict, workflowMarker, type ExecutionRow,
   type PersistentWorkflowHost, type ExecutionReceipt, type WorkflowAttempt, type WorkflowProject,
@@ -72,7 +72,8 @@ export interface WorkflowStepContext {
   repairAuthority?: WorkflowRepairAuthority;
   strictShell: () => Promise<string>;
   preflight: (error: unknown) => Promise<StepResult>;
-  finish: (from: ExecutionRow, prepared: PreparedStep, execution: Execution, signal?: AbortSignal) => Promise<StepResult>;
+  finish: (from: ExecutionRow, prepared: PreparedStep, execution: Execution, signal?: AbortSignal,
+    onCommittedCancellation?: (check: WorkflowPublicationCheck) => void) => Promise<StepResult>;
   abortAttempt: (operation: string) => void;
 }
 
@@ -89,6 +90,7 @@ export interface WorkflowExecuteContext extends WorkflowStepContext {
   verify: () => void;
   scope: WorkflowExecutionWriteScope;
   readClaim: () => Promise<ExecutionRow | undefined>;
+  verifyCommittedCancellation: (check: WorkflowPublicationCheck, error: unknown) => Promise<boolean>;
 }
 
 export async function requireReplicationRetryBindings(row: ExecutionRow, nodeId: WorkflowNodeId, generation: number,
@@ -257,10 +259,12 @@ export async function applyExecute(env: WorkflowExecuteContext, stage: StageStep
     if (isUncommittedWorkflowError(error)) throw error;
     return failed(error);
   }
+  let verifyPublication: WorkflowPublicationCheck | undefined;
   try {
     verify();
-    return await finish(from, prepared, execution, signal);
+    return await finish(from, prepared, execution, signal, check => { verifyPublication = check; });
   } catch (error) {
+    if (verifyPublication && await env.verifyCommittedCancellation(verifyPublication, error)) throw error;
     if (requestRevoked(verify)) return settleRevoked(error);
     if (isUncommittedWorkflowError(error)) throw error;
     const committed = await replayFinal();

@@ -29,13 +29,15 @@
 
 ### 1. 下载安装
 
+**2.1.1 更新**　导出可能丢失信息的蓝图时，桌面端会等待你的确认。连续提交的文件任务按顺序处理。此版本还修复了自动取景和画布串色问题，并在 Agent 切换历史版本时保护工作流锁定的外壳方块。
+
 前往 [GitHub Releases](https://github.com/ariamather/Archivox/releases/latest) 下载对应平台发行包（推荐优先使用**桌面客户端**，内置本地 MCP 中继与原生 SQLite 工程库）：
 
 | 平台 | 发行包 | 说明 |
 | --- | --- | --- |
-| **macOS（Apple Silicon）** | `Archivox_2.1.0_aarch64.dmg` | 核验 `SHA256SUMS` 后挂载映像，拖入「应用程序」。 |
-| **Windows（x64 安装版）** | `Archivox_2.1.0_x64-setup.exe` | 标准安装向导，内置本地 MCP 中继。 |
-| **Windows（x64 便携版）** | `Archivox_2.1.0_x64-portable.zip` | 免安装解压即用。 |
+| **macOS（Apple Silicon）** | `Archivox_2.1.1_aarch64.dmg` | 核验 `SHA256SUMS` 后挂载映像，拖入「应用程序」。 |
+| **Windows（x64 安装版）** | `Archivox_2.1.1_x64-setup.exe` | 标准安装向导，内置本地 MCP 中继。 |
+| **Windows（x64 便携版）** | `Archivox_2.1.1_x64-portable.zip` | 免安装解压即用。 |
 | **Web 版（自托管）** | `candidate-web.zip` | 静态部署或运行本机服务（默认 `http://127.0.0.1:4194/`）。 |
 
 <details>

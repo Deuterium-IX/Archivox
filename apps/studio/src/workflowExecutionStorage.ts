@@ -167,14 +167,19 @@ export function workflowExistingShell(history: SceneHistory): string | null {
   return null;
 }
 
-export function verifyWorkflowHost(host: WorkflowHost, context: BuildContext, signal?: AbortSignal, checkCanvas = false) {
-  signal?.throwIfAborted();
+export function verifyWorkflowHostBinding(host: WorkflowHost, context: BuildContext, checkCanvas = false) {
   const active = host.read();
   if (active.finished) throw new Error("The workflow requires a live, writable project.");
   const bindings = ["projectId", "revision", "contextRevision", "blockCatalog", "writeRange", "writeMask"] as const;
   const canvas = ["canvasRange", "canvasMask", "sharedSelection"] as const;
   const keys = checkCanvas ? [...bindings, ...canvas] : bindings;
   if (keys.some(key => active[key] !== context[key])) throw workflowConflict();
+  return active;
+}
+
+export function verifyWorkflowHost(host: WorkflowHost, context: BuildContext, signal?: AbortSignal, checkCanvas = false) {
+  signal?.throwIfAborted();
+  verifyWorkflowHostBinding(host, context, checkCanvas);
   host.verify(context);
 }
 

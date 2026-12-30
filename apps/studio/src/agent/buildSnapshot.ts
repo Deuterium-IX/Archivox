@@ -14,12 +14,12 @@ import type { SceneBlock } from "../../../../packages/core/src/index.ts";
 
 export type EditorState = ReturnType<typeof useEditorState>;
 export type AgentEditor = Pick<EditorState, "agent" | "parts" | "view" | "viewport" | "toolsDisabled"> & {
-  selection: Pick<EditorState["selection"], "selected" | "sharedSelection" | "agentRange" | "mask" | "rangeKey" | "currentBuildSelection">;
+  selection: Pick<EditorState["selection"], "selected" | "sharedSelection" | "agentRange" | "mask" | "rangeKey" | "canvasSelectionKey" | "currentBuildSelection">;
   actions: Pick<EditorState["actions"], "changeView" | "setSide" | "setClip" | "setCut">;
   circuit: Pick<EditorState["circuit"], "command">;
 };
 export type LiveBuildContext = BuildContext & { query: SceneQueryHandle; live: boolean; finished: boolean };
-export type ConfirmedBuildContext = LiveBuildContext & { projectScene: ConfirmedProjectScene; selectionRevision: number };
+export type ConfirmedBuildContext = LiveBuildContext & { projectScene: ConfirmedProjectScene; selectionRevision: number; canvasSelectionKey: string };
 
 export function requestContext(requests: RequestList) {
   return { requests: requests.pending, requestTotal: requests.total, pendingRequestTotal: requests.pendingTotal,

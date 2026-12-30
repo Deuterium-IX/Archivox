@@ -7,6 +7,7 @@ import type { BlueprintExportFormat, BlueprintImportFormat } from "../../../../p
 import { removeAgentNotes } from "../agentNotes";
 import { listExports, updateExports, type ExportRecord } from "../exportJournal";
 import { getNativeBridge } from "../nativeBridge";
+import { confirmAction } from "../confirmAction.ts";
 import { perf } from "../perf.ts";
 import { downloadSelectedProjectOriginal, documentMetadataOnly, downloadWorldZip, pickDesktopBlueprint, previewBlueprintFile, streamBlueprint, readBrowserFile,
   saveStudioFile, selectBrowserProject, streamWorldDirectory, studioFileName, writeWorld,
@@ -460,10 +461,12 @@ export function useProjectFiles({ session, exportOptionsOpen, activate, presentI
         const result = await streamBlueprint(kind, document, root, {
           title: project.title, box, clearBeforePlace, signal: scope.signal, boundary,
           source: project.source && { format: project.sourceFormat ?? "schem", bytes: project.source },
-          confirm(losses) {
+          async confirm(losses) {
             checkProjectLiveScope(scope);
             const details = losses.map(loss => `${loss.kind} × ${loss.count} · ${JSON.stringify(loss.samples[0])}`);
-            return window.confirm([`${name} · 修订 ${project.generation} 将丢失以下数据，仍要导出吗？`, ...details].join("\n"));
+            const accepted = await confirmAction([`${name} · 修订 ${project.generation} 将丢失以下数据，仍要导出吗？`, ...details].join("\n"));
+            if (accepted) checkProjectLiveScope(scope);
+            return accepted;
           },
         });
         const placement = `放置偏移 ${result.offset.join(", ")}`;

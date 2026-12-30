@@ -164,9 +164,11 @@ export class CanvasBuildRenderer {
           haze = Math.round(4 * t * t * (3 - 2 * t)) / 4;
         }
         const shade = face.shade * colors.shade;
-        const shaded = shade < 1 || haze > 0;
-        const tile = shaded ? this.shadedTile(atlas, face, shade, haze, colors.background, shadeInk) : atlas;
-        const { tileX, tileY } = shaded ? shadedTileOrigin : face;
+        // A minified Canvas draw can sample past its atlas crop. Capture from
+        // a tile-local canvas even when the face needs no color adjustment.
+        const useLocalTile = geometry.capture || shade < 1 || haze > 0;
+        const tile = useLocalTile ? this.shadedTile(atlas, face, shade, haze, colors.background, shadeInk) : atlas;
+        const { tileX, tileY } = useLocalTile ? shadedTileOrigin : face;
         if (tile) drawProjectedQuad(ctx, tile, face.points, face.pixels, false, metrics, !face.transparent,
           face.spriteSize, tileX, tileY, face.multisample ? sample : undefined);
       }

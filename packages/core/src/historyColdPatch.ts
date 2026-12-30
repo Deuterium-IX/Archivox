@@ -57,15 +57,18 @@ export function prepareColdRootMove(from: HistoryPoint, head: SceneHead, target:
   const to = nextHistoryHead(head, target.version, head.latestVersion, blocksChanged);
   const root = from.root.withPages(pages, historyToken(from.root.token.projectId, to), stop);
   const before = from.metadata, after = target.metadata;
+  const workflow = sameWorkflowRef(before.workflow, after.workflow) ? before.workflow : after.workflow;
   const patch: ScenePatch = {
     from: head, to, kind: "move",
     get cells() { return cellChanges(pages); },
     get parts() { return partChanges(before, after); },
   };
-  if (!sameWorkflowRef(before.workflow, after.workflow)) Object.defineProperty(patch, "workflow", {
+  if (workflow !== before.workflow) Object.defineProperty(patch, "workflow", {
     enumerable: true,
     get: () => freezeHistoryValue({ before: exportWorkflowState(before.workflow), after: exportWorkflowState(after.workflow) }),
   });
   pageChanges.set(patch, Object.freeze(pages.map(page => page.key)));
-  return { patch: Object.freeze(patch), point: Object.freeze({ ...target, root }), pages };
+  // Keep the live workflow reference when replay only reconstructs its value.
+  const metadata = workflow === after.workflow ? after : Object.freeze({ ...after, workflow });
+  return { patch: Object.freeze(patch), point: Object.freeze({ ...target, root, metadata }), pages };
 }

@@ -3,6 +3,7 @@ import type { FilterSpec } from "../../../packages/core/src/index";
 import type { BlockPreviewResource } from "../../../packages/mod-resources/src/models";
 import { wholeBuild, type CameraPose } from "@voxel/workflow-kernel/buildInspection";
 import { encodeCanvasPng, viewAxes, withCaptureRenderer, type ViewFace } from "./buildRenderer";
+import { meshBoundsToCameraBox } from "./buildCamera.ts";
 import { buildWireBox } from "./buildContext";
 import { awaitCapture, checkCapture } from "./agentCapture";
 import { fitSceneCamera, prepareSceneFraming, type SceneFramingInput } from "./agentSceneFraming";
@@ -75,7 +76,13 @@ export async function captureAgentScene(input: unknown, scene: ViewScene, signal
     const { framing, width, height, lighting, haze } = settings;
     const { query } = scene.scene;
     renderer.setCaptureScene(query, framing.filter, options);
-    const pose = fitSceneCamera(framing, { query, aspect: width / height, signal, visibleBounds: () => renderer.visibleBounds() });
+    const pose = fitSceneCamera(framing, {
+      query, aspect: width / height, signal,
+      visibleBounds: () => {
+        const bounds = renderer.retainedModelBounds(signal);
+        return bounds && meshBoundsToCameraBox(bounds);
+      },
+    });
     renderer.setLighting(lighting);
     renderer.showPose(pose);
     renderer.setHaze(haze);

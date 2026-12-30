@@ -55,7 +55,7 @@ export function useAgentScope(size: Size | undefined, maxLayer: number,
   const selectionVersion = useRef({ key: "", revision: 0 });
   const confirmed = useRef<ReadPresentation>(null);
   const resourcesInLayout = useRef<ReadPresentation["resources"]>(null);
-  const scene = useRef<ScopedEditContext>(null);
+  const scene = useRef<ScopedEditContext & { canvasSelectionKey: string }>(null);
   const committedHandle = useRef<SessionHandle>(null);
   const inbox = useRef<{ value: LiveBuildContext; scope: typeof emptyBuildScope; requests: RequestList }>(null);
   const presentedInbox = useRef<{ handle: SessionHandle; writerSignal: AbortSignal | undefined; requests: RequestList }>(null);
@@ -164,7 +164,7 @@ export function useAgentScope(size: Size | undefined, maxLayer: number,
     scene.current = {
       windowSessionId: handle.id, projectId: project.id, generation: project.generation, blockCatalog: build.blockCatalog,
       expandable: next.unitScope ? false : project.expandable, projectBounds: build.projectBounds, selectionRevision: selectionVersion.current.revision,
-      selection: agentRange, selectionMask: mask, templateDataVersion: project.document?.dataVersion, scene: project.history,
+      selection: agentRange, selectionMask: mask, canvasSelectionKey: selection.canvasSelectionKey, templateDataVersion: project.document?.dataVersion, scene: project.history,
       writeRange: next.writeRange, writeMask: next.writeMask,
     };
     publishInbox(next, build, requests, project.expandable);
@@ -236,11 +236,11 @@ export function bindAgentBuild(handle: SessionHandle, scope: ReturnType<typeof u
   }
 
   function readBuild(allowBusy = false): ConfirmedBuildContext {
-    const { generation, projectScene, selection, selectionMask, selectionRevision } = readEdit(allowBusy);
+    const { generation, projectScene, selection, selectionMask, selectionRevision, canvasSelectionKey } = readEdit(allowBusy);
     const current = readInbox();
     if (!current) throw new Error("工程已切换，请重新打开工作流。");
     if (current.revision !== generation) throw new Error("工程已更新，请重新读取。");
-    return withBuildContext(current, { projectScene, canvasRange: selection, canvasMask: selectionMask, selectionRevision });
+    return withBuildContext(current, { projectScene, canvasRange: selection, canvasMask: selectionMask, selectionRevision, canvasSelectionKey });
   }
 
   function verifyBuild(expected: BuildRevision & Pick<BuildContext, "blockCatalog">) {

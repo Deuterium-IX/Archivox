@@ -56,12 +56,63 @@ export type FileReply =
   | { kind: "streamed"; receipt: ExportReceipt }
   | { kind: "error"; message: string; failure?: Partial<Failure> };
 
-// One outstanding request. The caller owns the pinned scene, original file and unpublished sink.
+// Stream prefetch and page acknowledgements share the same port and reply envelope.
+export function createFileRequestQueue(port: MessagePort) {
+  type Request = { message: FileRequest; resolve(value: unknown): void; reject(reason: unknown): void };
+  const pending: Request[] = [];
+  let endpoint: MessagePort | undefined = port;
+  let current: Request | undefined;
+  let failure: { reason: unknown } | undefined;
+
+  function fail(reason: unknown) {
+    if (failure) return;
+    failure = { reason };
+    if (endpoint) endpoint.onmessage = endpoint.onmessageerror = null;
+    endpoint = undefined;
+    current?.reject(reason);
+    current = undefined;
+    for (const queued of pending.splice(0)) queued.reject(reason);
+  }
+
+  function send() {
+    if (!endpoint || current) return;
+    current = pending.shift();
+    if (!current) return;
+    try { endpoint.postMessage(current.message); }
+    catch (error) { fail(error); }
+  }
+
+  port.onmessage = ({ data }) => {
+    if (!current) return;
+    if (!data || typeof data !== "object") {
+      fail(new Error("无法读取文件操作回执。"));
+    } else if (Object.hasOwn(data, "error")) {
+      fail(Object.assign(new Error(data.error), { code: data.code }));
+    } else if (Object.hasOwn(data, "value")) {
+      const { resolve } = current;
+      current = undefined;
+      resolve(data.value);
+      send();
+    } else {
+      fail(new Error("无法读取文件操作回执。"));
+    }
+  };
+  port.onmessageerror = () => fail(new Error("无法读取文件操作回执。"));
+  return {
+    fail,
+    request<T>(message: FileRequest) {
+      if (failure) return Promise.reject<T>(failure.reason);
+      return new Promise<T>((resolve, reject) => {
+        pending.push({ message, resolve: value => resolve(value as T), reject });
+        send();
+      });
+    },
+  };
+}
+
+const queues = new WeakMap<MessagePort, ReturnType<typeof createFileRequestQueue>>();
 function request<T>(port: MessagePort, message: FileRequest) {
-  return new Promise<T>((resolve, reject) => {
-    port.onmessage = ({ data }) => data.error ? reject(Object.assign(new Error(data.error), { code: data.code })) : resolve(data.value);
-    port.postMessage(message);
-  });
+  return queues.get(port)!.request<T>(message);
 }
 
 function remoteInput(port: MessagePort, length: bigint) {
@@ -165,13 +216,19 @@ async function run(data: FileTask): Promise<FileReply> {
 }
 
 self.onmessage = async ({ data }: MessageEvent<FileTask>) => {
+  const queue = data.port && createFileRequestQueue(data.port);
+  if (data.port && queue) queues.set(data.port, queue);
   try {
     const reply = await run(data);
     const bytes = "bytes" in reply ? reply.bytes : "canonicalSource" in reply ? reply.canonicalSource : undefined;
     self.postMessage(reply, { transfer: bytes ? [bytes.buffer as ArrayBuffer] : [] });
   } catch (error) {
+    queue?.fail(error);
     const message = error instanceof Error ? error.message : String(error);
     const failure = error instanceof Error ? { ...error } as Partial<Failure> : undefined;
     self.postMessage({ kind: "error", message, failure } satisfies FileReply);
-  } finally { data.port?.close(); }
+  } finally {
+    queue?.fail(new Error("文件操作已结束。"));
+    data.port?.close();
+  }
 };

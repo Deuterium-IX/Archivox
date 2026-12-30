@@ -3,6 +3,7 @@
   "description": "Local Archivox workbench access to the project library, file dialogs, and its credential namespace.",
   "windows": ["main"],
   "permissions": [
+    "dialog:allow-message",
     "allow-library-get",
     "allow-library-list",
     "allow-library-commit",

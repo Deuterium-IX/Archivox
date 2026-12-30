@@ -5,6 +5,7 @@ import type { PageScene } from "../../projectSceneProjection";
 import type { Size } from "../../scene";
 import type { ViewScene } from "../../agentView";
 import { toBase64 } from "../../nativeBridge";
+import { confirmAction } from "../../confirmAction.ts";
 import { runProjectTool, type ProjectTool } from "../../agentProjects";
 import type { KeyedProjectTool } from "../../agentProjectOperations";
 import type { AgentAuthority } from "../../agentOperations";
@@ -181,7 +182,7 @@ export async function runProjectCommand(build: AgentBuildBinding, name: ProjectT
         const lock = held();
         return lock ? studioProjectScope(lock.scope, route) : route;
       },
-      confirmDelete: title => window.confirm("永久删除「" + title + "」及其本机素材和协作记录？"),
+      confirmDelete: title => confirmAction("永久删除「" + title + "」及其本机素材和协作记录？"),
       activeProject: () => activeWriter.isCurrent() ? activeHandle.readConfirmed(true) : undefined,
       async activate(id, verifyCurrent) {
         if (!operation) throw new Error("工程操作已结束。");

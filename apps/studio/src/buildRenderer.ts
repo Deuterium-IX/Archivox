@@ -27,11 +27,12 @@ import { createSectionVoxelAdapter, sceneCollides, selectSceneSurface } from "./
 import { pickPresentedScene, type SectionRay, type SectionSceneLookup } from "./sectionPicking.ts";
 import { boxCorners, boxSpan, cellFaceBounds, mapPosition } from "../../../packages/core/src/workflowGeometry.ts";
 import { selectVoxelSphere, type BuildHit } from "./buildGeometry";
-import { isVoxelAir, type VoxelShape } from "./voxelFaces.ts";
+import { isVoxelAir, isVoxelFaceVisible, sectionFaceDirections, sectionFaceIndices, type VoxelShape } from "./voxelFaces.ts";
 import { boxFromClip, captureRequirements, renderStateToken, wholeBuild, type BuildPosition, type BuildSelection,
   type BuildVolume, type CameraPose } from "@voxel/workflow-kernel/buildInspection";
 import { poseDirection } from "./buildNavigation";
 import { initialFocus } from "./buildCamera.ts";
+import { checkDeadline } from "./abortDeadline.ts";
 import { BuildTextures } from "./buildTextures";
 import { RendererCaptureQueue } from "./buildRendererCapture.ts";
 import { GroundShadowCache } from "./groundShadowCache.ts";
@@ -138,6 +139,60 @@ type ScenePhase = {
   capJobId?: string;
   capReady: boolean;
 };
+
+function setModelFaceBounds(shape: VoxelShape, bounds: Box3, point: Vector3) {
+  bounds.makeEmpty();
+  for (const part of shape.boxes) {
+    if (!part.faces && part.faceMask === undefined) {
+      bounds.expandByPoint(point.fromArray(part.min));
+      bounds.expandByPoint(point.fromArray(part.max));
+      continue;
+    }
+    for (const index of sectionFaceIndices) {
+      if (!isVoxelFaceVisible(shape, part, index)) continue;
+      const authored = part.material ? undefined : part.faces?.[index];
+      if (authored) {
+        for (const vertex of authored.vertices) bounds.expandByPoint(point.fromArray(vertex));
+      } else {
+        // Template pieces can borrow a material's UVs but use their own box coordinates.
+        const { axis, sign } = sectionFaceDirections[index];
+        const plane = (sign > 0 ? part.max : part.min)[axis];
+        bounds.expandByPoint(point.fromArray(part.min).setComponent(axis, plane));
+        bounds.expandByPoint(point.fromArray(part.max).setComponent(axis, plane));
+      }
+    }
+  }
+}
+
+function retainedOwnerFaceBounds({ root, filter, resolver }: ScenePhase, signal?: AbortSignal): BuildVolume | undefined {
+  const bounds = new Box3();
+  const local = new Box3();
+  const point = new Vector3();
+  const byShape = new WeakMap<VoxelShape, Box3>();
+  let visited = 0;
+  // The clip selects owners. Frame their model faces, including overhangs, before neighbor occlusion and caps.
+  root.forEachBlock(owner => {
+    if (signal && ++visited % 1024 === 0) checkDeadline(signal);
+    if (!isBlockVisibleInFilter(owner, filter)) return;
+    const shape = resolver.resolve(owner);
+    if (!shape) return;
+    let model = byShape.get(shape);
+    if (!model) {
+      setModelFaceBounds(shape, local, point);
+      model = local;
+      // Template shapes are resolved per owner. Reuse the scratch box for them.
+      if (!shape.boxes[0]?.material) byShape.set(shape, local.clone());
+    }
+    if (model.isEmpty()) return;
+    const { x, y, z } = owner;
+    bounds.expandByPoint(point.set(x, y, z).add(model.min));
+    bounds.expandByPoint(point.set(x, y, z).add(model.max));
+  }, filter.clipBounds ?? undefined);
+  checkDeadline(signal);
+  if (bounds.isEmpty()) return;
+  const { min, max } = bounds;
+  return { min: { x: min.x, y: min.y, z: min.z }, max: { x: max.x, y: max.y, z: max.z } };
+}
 
 type SceneFrame = {
   token: PresentedToken;
@@ -1032,7 +1087,7 @@ export class BuildRenderer {
 
   private fitInitialScene() {
     const { width, height, length } = this.size;
-    const bounds = this.visibleBounds();
+    const bounds = this.defaultFitBounds();
     const useFocus = bounds || width === 100 && height === 100 && length === 100;
     this.fit(undefined, useFocus ? initialFocus(this.size, bounds ?? null) : undefined);
   }
@@ -1046,7 +1101,7 @@ export class BuildRenderer {
     this.yaw = defaultYaw;
     this.pitch = defaultPitch;
     const { width, length } = this.size;
-    const height = Math.max(0, this.visibleBounds()?.max.y ?? 0);
+    const height = Math.max(0, this.defaultFitBounds()?.max.y ?? 0);
     const baseline = Math.min(width, length) * 0.14;
     this.target.set(width / 2, face ? height * 0.48 : Math.max(height * 0.41, baseline), length / 2);
     if (focus) this.target.copy(buildBoxCenter(focus));
@@ -1370,7 +1425,7 @@ export class BuildRenderer {
     const { width, length } = this.size;
     const points = focus ? buildBoxCorners(focus) :
       [new Vector3(0, 0, 0), new Vector3(width, 0, 0), new Vector3(0, 0, length), new Vector3(width, 0, length)];
-    const bounds = this.visibleBounds();
+    const bounds = this.defaultFitBounds();
     if (bounds && !focus) {
       const { min, max } = bounds;
       for (const x of [min.x, max.x]) for (const z of [min.z, max.z]) points.push(new Vector3(x, max.y, z));
@@ -1698,7 +1753,14 @@ export class BuildRenderer {
       templatesReady: true, templateCount: phase.options.templateCount ?? 0, templateDataVersion: phase.options.templateDataVersion });
   }
 
-  visibleBounds(): BuildVolume | undefined {
+  /** Physical bounds of retained model faces from the fixed root, even without a clip. */
+  retainedModelBounds(signal?: AbortSignal): BuildVolume | undefined {
+    checkDeadline(signal);
+    const phase = this.scenePhase;
+    return phase && retainedOwnerFaceBounds(phase, signal);
+  }
+
+  private defaultFitBounds(): BuildVolume | undefined {
     const phase = this.scenePhase;
     if (phase) {
       const min = new Vector3(Infinity, Infinity, Infinity);

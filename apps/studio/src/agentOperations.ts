@@ -27,6 +27,7 @@ export type AgentAuthority = {
   fileSave?: import("./projectFiles.ts").FileSaveBoundary;
   beforeDelivery?: (check: () => Promise<void>) => void;
   verify: () => void;
+  verifyWorkflowCancellation?: (reason: unknown) => void;
 };
 
 type Entry = AgentOperationResult & { pending?: true; unresolved?: EditOperationError };

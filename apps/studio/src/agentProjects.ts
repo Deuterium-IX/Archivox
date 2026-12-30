@@ -45,7 +45,7 @@ export type ProjectHost = {
   retainSuccessor?: () => ProjectLiveScope | undefined;
   resize: (request: Pick<ProjectResizeRequest, "target" | "readScope" | "verifyCurrent" | "origin">) => Promise<ProjectResizeCommit>;
   deleted: (id: string) => Promise<void>;
-  confirmDelete: (name: string) => boolean;
+  confirmDelete: (name: string) => boolean | Promise<boolean>;
   export: (name: "project.export" | "scene_viewport", args: Record<string, unknown>) => Promise<unknown>;
 };
 
@@ -212,7 +212,7 @@ async function resizeAgentProject(args: Record<string, unknown>, host: ProjectHo
 
 async function deleteAgentProject(host: ProjectHost, head: ProjectHead, target: ProjectHead,
   verify: () => void, activate: (id: string) => Promise<ReturnType<typeof projectReply>>, { authority, request }: ProjectOperation) {
-  if (!host.confirmDelete(target.summary.title)) return { deleted: false, projectId: head.id };
+  if ((await host.confirmDelete(target.summary.title)) !== true) return { deleted: false, projectId: head.id };
   verify();
   const route = agentReadScope(authority, host.scope());
   const active = await (await getProjectStorageOperations()).readFacts(target.id, route);

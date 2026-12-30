@@ -142,50 +142,73 @@ function startFileWorker() {
   return new Worker(new URL("./projectFileWorker.ts", import.meta.url), { type: "module" });
 }
 
-function runWorkerTask(worker: Worker, task: FileTask, transfer: Transferable[], signal?: AbortSignal) {
-  signal?.throwIfAborted();
-  let abort: (()=>void) | undefined;
+const fileAbortError = () => new DOMException("文件处理已取消。", "AbortError");
+
+function runWorkerTask(worker: Worker, task: FileTask, transfer: Transferable[], signal?: AbortSignal,
+  port?: MessagePort, respond?: (request: FileRequest) => unknown) {
+  let abort: (() => void) | undefined;
   return new Promise<Exclude<FileReply, { kind: "error" }>>((resolve, reject) => {
-    abort = () => reject(new DOMException("文件处理已取消。", "AbortError"));
-    signal?.addEventListener("abort", abort, {once:true});
+    let active = true;
+    const fail = (reason: unknown) => {
+      if (!active) return;
+      active = false;
+      reject(reason);
+    };
+    abort = () => fail(fileAbortError());
+    if (signal?.aborted) return abort();
+    signal?.addEventListener("abort", abort, { once: true });
     worker.onmessage = ({ data }: MessageEvent<FileReply>) => {
+      if (!active) return;
       if (data.kind === "error") {
         const code = data.failure?.code;
         const prefix = code && !data.message.includes(code) ? code + " · " : "";
-        reject(Object.assign(new Error(prefix + data.message), data.failure));
+        fail(Object.assign(new Error(prefix + data.message), data.failure));
+      } else {
+        active = false;
+        resolve(data);
       }
-      else resolve(data);
     };
-    worker.onerror = (event) => reject(new Error(event.message || "工程包处理失败。"));
-    worker.onmessageerror = () => reject(new Error("无法读取工程包处理结果。"));
-    worker.postMessage(task, transfer);
+    worker.onerror = event => fail(new Error(event.message || "工程包处理失败。"));
+    worker.onmessageerror = () => fail(new Error("无法读取工程包处理结果。"));
+    if (port && respond) {
+      port.onmessageerror = () => fail(new Error("无法读取文件操作请求。"));
+      port.onmessage = async ({ data }: MessageEvent<FileRequest>) => {
+        if (!active) return;
+        let reply;
+        try {
+          reply = { value: await respond(data) };
+        } catch (error) {
+          reply = { error: error instanceof Error ? error.message : String(error), code: (error as { code?: string } | null)?.code };
+        }
+        if (!active) return;
+        try { port.postMessage(reply); }
+        catch (error) { fail(error); }
+      };
+    }
+    try { worker.postMessage(task, transfer); }
+    catch (error) { fail(error); }
   }).finally(() => {
     if (abort) signal?.removeEventListener("abort", abort);
     worker.onmessage = worker.onerror = worker.onmessageerror = null;
+    if (port) port.onmessage = port.onmessageerror = null;
   });
 }
 
 async function runFileTask(task: FileTask, transfer?: Transferable[], signal?: AbortSignal,
   respond?: (request: FileRequest) => unknown) {
-  signal?.throwIfAborted();
+  if (signal?.aborted) throw fileAbortError();
   const worker = startFileWorker();
-  const channel = respond && new MessageChannel();
+  let channel: MessageChannel | undefined;
   try {
-    if (channel && respond) {
+    if (respond) {
+      channel = new MessageChannel();
       const { port1, port2 } = channel;
-      port1.onmessage = async ({ data }: MessageEvent<FileRequest>) => {
-        try {
-          signal?.throwIfAborted();
-          port1.postMessage({ value: await respond(data) });
-        } catch (error) {
-          port1.postMessage({ error: error instanceof Error ? error.message : String(error), code: (error as { code?: string }).code });
-        }
-      };
-      return await runWorkerTask(worker, { ...task, port: port2 }, [port2], signal);
+      return await runWorkerTask(worker, { ...task, port: port2 }, [port2], signal, port1, respond);
     }
     return await runWorkerTask(worker, task, transfer ?? [], signal);
   } finally {
     channel?.port1.close();
+    channel?.port2.close();
     worker.terminate();
   }
 }
@@ -318,7 +341,7 @@ function readPages(root: ScenePageRoot) {
 }
 
 export async function streamBlueprint(format: BlueprintExportFormat, document: SchematicDocument, root: ScenePageRoot,
-  options: { title: string; box?: PlacementMode["box"]; clearBeforePlace: boolean; confirm?: (losses: readonly Loss[]) => boolean;
+  options: { title: string; box?: PlacementMode["box"]; clearBeforePlace: boolean; confirm?: (losses: readonly Loss[]) => boolean | Promise<boolean>;
     source?: { format: StoredSourceFormat; bytes: Uint8Array }; signal: AbortSignal; boundary: FileSaveBoundary }) {
   const { blocks, original, ...portable } = document;
   const { title, box, clearBeforePlace, signal, source, boundary } = options;
@@ -331,7 +354,7 @@ export async function streamBlueprint(format: BlueprintExportFormat, document: S
       source: source && { format: source.format, length: BigInt(source.bytes.length) },
       fingerprint: root.token.projectId + "@" + revision, options: { title, box, clearBeforePlace, confirm: !!options.confirm } }, [], signal, async request => {
       if (request.op === "read" && source) return readOriginal(source.bytes, request);
-      if (request.op === "confirm") return options.confirm?.(request.losses);
+      if (request.op === "confirm") return (await options.confirm?.(request.losses)) === true;
       if (request.op !== "write") return read(request);
       sink ??= await openBlueprintSink(studioFileName(format, title), signal, boundary, (name, file) => {
         downloadBrowserBlob(name, file);

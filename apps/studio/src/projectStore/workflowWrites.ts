@@ -8,7 +8,7 @@ import {
   matchingProjectHistory, type ConfirmedSceneWrite, projectConflict, ProjectConflictError, ProjectWriteUnconfirmedError, ProjectOperationReuseError,
 } from "../projectWriteSet.ts";
 import {
-  type ProjectHead, captureWorkflowExecution, sameProjectGuard, workflowReceiptRowDigest,
+  type ProjectCommitReceipt, type ProjectHead, captureWorkflowExecution, sameProjectGuard, workflowReceiptRowDigest,
   stageProjectReferenceAppend, sameProjectExpected,
 } from "./records.ts";
 import { type StudioProjectEdit, studioEditMutation, type PreparedProjectLiveWrite } from "./prepareEdit.ts";
@@ -93,8 +93,11 @@ export type WorkflowExecutionAppendAuthority = Readonly<{
   change: HistoryStep["metadata"]["workflow"]; next: ExecutionRow; expansion: ProjectHead["summary"]["size"] | null;
 }>;
 
+export type WorkflowPublicationCheck = (scope: ProjectLiveScope) => Promise<void>;
+
 export type WorkflowExecutionWriteScope = WorkflowLiveWriteScope & Readonly<{
   agent?: WorkflowExecutionAgent;
+  onCommittedCancellation?: (check: WorkflowPublicationCheck) => void;
   scene?: Readonly<{
     overlay: SceneOverlay;
     authorizeEdit(request: WorkflowExecutionAppendAuthority, scope: ProjectLiveScope): ExecutionWriteEditAuthority | Promise<ExecutionWriteEditAuthority>;
@@ -439,6 +442,17 @@ async function prepareWorkflowAppend(context: BuildContext & ProjectSceneBinding
   return { operation, edit, overlay: scene.overlay };
 }
 
+async function verifyWorkflowPublication(head: ProjectHead, row: ExecutionRow, receipt: ExecutionReceipt,
+  durable: ProjectCommitReceipt, scope: ProjectLiveScope, agent?: WorkflowExecutionAgent) {
+  const projectReceiptScope = workflowLiveReceiptScope(scope, head.id, durable.opId, "workflow", agent);
+  const saved = await libraryStorage().workflowProjectState(head.id, scope, { receiptId: receipt.id, projectReceiptScope });
+  checkProjectLiveScope(scope);
+  const final = checkedWorkflowReceipt(saved.receipt, receipt.digest);
+  if (!matchesSavedHead(saved.project, head) || !sameWorkflowValue(saved.projectReceipt, durable) ||
+      !saved.run || saved.run.archived || workflowReceiptRowDigest(saved.run) !== workflowReceiptRowDigest(row) ||
+      !final || workflowReceiptRowDigest(final) !== workflowReceiptRowDigest(receipt)) throw workflowConflict(saved.project);
+}
+
 /** The service stores attempt ownership and the final receipt with the same CAS as the reducer and scene. */
 export async function commitWorkflowExecution(host: WorkflowHost, context: BuildContext & ProjectSceneBinding, project: WorkflowProject,
   previous: ExecutionRow | undefined, next: ExecutionRow, receipt: ExecutionReceipt,
@@ -461,8 +475,12 @@ export async function commitWorkflowExecution(host: WorkflowHost, context: Build
   }
   announceWorkflowUpdate(project.id);
   if (settlingFailure) checkProjectLiveScope(authority);
-  checkProjectLiveScope(scope);
   const head = settled.input.next;
+  // Only this invocation's confirmed publication can bypass running-attempt settlement.
+  if (authority.onCommittedCancellation && settled.result.status === "committed" && scope.signal.aborted && !("kind" in head)) {
+    authority.onCommittedCancellation(current => verifyWorkflowPublication(head, next, receipt, settled.durable, current, authority.agent));
+  }
+  checkProjectLiveScope(scope);
   if (patch && append && !("kind" in head)) onCommitted?.({ patch, receipt: settled.durable, head, overlay: append.overlay });
   return true;
 }

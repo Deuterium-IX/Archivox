@@ -11,6 +11,7 @@ import { createTemplateGraph, defaultWorkflowTemplateFor, isFirstClassWorkflowTe
 import { sameWorkflowValue } from "../../../packages/core/src/workflowScene.ts";
 import { withBuildContext, type BuildContext } from "./buildContext.ts";
 import { buildProjectBounds } from "../../../packages/agent-tools/src/build-edit.ts";
+import { sameUnitVersion } from "../../../packages/agent-tools/src/unit-binding.ts";
 import { libraryStorage } from "./libraryStorage.ts";
 import { confirmedProjectHistory, matchesSavedHead, ProjectConflictError, requireProjectCommit, sameProjectScene,
   type ConfirmedSceneWrite, type ProjectSceneBinding } from "./projectWriteSet.ts";
@@ -18,7 +19,7 @@ import { projectCommitDigest } from "./projectPersistenceProtocol.ts";
 import { type ProjectLiveScope, checkProjectLiveScope, type WorkflowLiveWriteScope } from "./projectStore/scope.ts";
 import {
   type WorkflowServiceRoute, type WorkflowToolAction, type WorkflowServiceActor, bindWorkflowFailure,
-  bindWorkflowToolScope, requireWorkflowRoute, verifyWorkflowStart, workflowServiceActor,
+  bindWorkflowToolScope, requireWorkflowRoute, verifyWorkflowStart, workflowServiceActor, type WorkflowPublicationCheck,
   workflowSceneAuthority,
 } from "./projectStore/workflowWrites.ts";
 import { workflowReadScope } from "./workflowExecutionStorage.ts";
@@ -30,7 +31,7 @@ import { workflowStorageRefusal } from "./workflowStepRecovery.ts";
 import { recordWorkflowGuidance } from "./workflowGuidanceBinding.ts";
 import {
   announceWorkflowUpdate, checkedWorkflowReceipt, executionReceipt, loadWorkflowProject,
-  readWorkflowExecutionReceipt, readWorkflowExecutionState, verifyWorkflowHost, workflowConflict,
+  readWorkflowExecutionReceipt, readWorkflowExecutionState, verifyWorkflowHost, verifyWorkflowHostBinding, workflowConflict,
   workflowMarker, workflowCreationReceiptId, type ExecutionRow, type PersistentWorkflowHost,
   type WorkflowProject,
 } from "./workflowExecutionStorage.ts";
@@ -314,7 +315,27 @@ async function applyProjectMode(host: PersistentWorkflowHost, context: BuildCont
 }
 
 type StepRoute = Readonly<{ route: WorkflowServiceRoute; actor: WorkflowServiceActor;
-  action: WorkflowToolAction & { operation: string; digest: string }; mutation?: WorkflowAgentMutation; signal: AbortSignal }>;
+  action: WorkflowToolAction & { operation: string; digest: string }; mutation?: WorkflowAgentMutation; signal: AbortSignal;
+  requestSignal?: AbortSignal }>;
+
+async function verifyCommittedCancellation(host: WorkflowHost, context: BuildContext, request: StepRoute,
+  plot: boolean, check: WorkflowPublicationCheck, error: unknown) {
+  const { route, actor, requestSignal } = request;
+  const { authority } = actor;
+  if (!requestSignal?.aborted || !Object.is(error, requestSignal.reason) ||
+      authority && !authority.verifyWorkflowCancellation) return false;
+  const { settlementScope, scene } = route;
+  const scope: ProjectLiveScope = { signal: settlementScope.signal, verifyCurrent() {
+    checkProjectLiveScope(settlementScope);
+    authority?.verifyWorkflowCancellation?.(error);
+    const active: BuildContext & ProjectSceneBinding = verifyWorkflowHostBinding(host, context, plot);
+    if (active.projectScene?.head !== scene.head || active.projectScene.history !== scene.history ||
+        !sameUnitVersion(active.unitScope, context.unitScope)) throw workflowConflict();
+  } };
+  checkProjectLiveScope(scope);
+  await check(scope);
+  return true;
+}
 
 function projectModeReplay(step: RequestedStep, mutation?: WorkflowAgentMutation) {
   if (step.input.operation !== "mode") return;
@@ -420,7 +441,7 @@ async function applyStep(host: PersistentWorkflowHost, context: BuildContext, st
   const repairAuthority = action === "rerun" || dispatched.name === "reference" || previous.run.nodes[nodeId]?.staleGuideIds
     ? workflowRepairAuthority(history, workflowMarker(history), project.generation, context) : undefined;
   async function finish(from: ExecutionRow, prepared: PreparedStep, nextExecution: ReturnType<typeof copyExecution>,
-    finalSignal?: AbortSignal): Promise<Record<string, unknown>> {
+    finalSignal?: AbortSignal, onCommittedCancellation?: (check: WorkflowPublicationCheck) => void): Promise<Record<string, unknown>> {
     const { command, patch, rollbackStart, acceptance, domain, layoutApproval, replicationApproval, replicationRepairRule, automaticApproval } = prepared;
     const sceneMarker = patch ? workflowMarker(overlay) : undefined;
     const restoredShellMarker = rollbackStart !== undefined && from.run.shellSource !== "imported_shell"
@@ -480,7 +501,7 @@ async function applyStep(host: PersistentWorkflowHost, context: BuildContext, st
     checkProjectLiveScope(activeScope);
     const committed = await commitWorkflowExecution(host, context, project, from, next,
       domainReceipt, patch, finalSignal, Boolean(failure),
-      write => { change = write; }, layoutApproval, plot, { ...write, scene, failure });
+      write => { change = write; }, layoutApproval, plot, { ...write, scene, failure, onCommittedCancellation });
     if (!committed) return replayFinalAfterConflict();
     checkProjectLiveScope(scope);
     if (patch) {
@@ -515,6 +536,8 @@ async function applyStep(host: PersistentWorkflowHost, context: BuildContext, st
         if (step.compact && claim) await getStartOrigin();
         return applyExecute({ ...env, approvedShellMarker, transition, operation, digest, startId, resume: !!claim, verify, scope,
           readClaim: failureBinding.readClaim,
+          verifyCommittedCancellation: (check, error) => verifyCommittedCancellation(host, context, request,
+            workflowUsesFreePlot(previous.run.graph), check, error),
           replayFinal, replayFinalAfterConflict, ...(step.compact && { getStartOrigin }) }, stage, stageBase);
       case "configure":
         return applyConfigure(env, stage, stageBase);
@@ -705,14 +728,14 @@ export async function executeWorkflowTool(host: WorkflowServiceHost, name: Workf
   const actor = name === "workflow.step" && caller === "user" && mutation && (args.input as { operation?: unknown })?.operation === "mode"
     ? { caller, windowId } : await workflowServiceActor(caller, name, context.projectId, owner, windowId, bound.scope, mutation);
   if (actor.agent && name !== "workflow.create" && args.opId !== actor.agent.operationId) throw workflowConflict();
-  const result = await runWorkflowMutation(host, context, { name, args, kind: "tool" }, bound, actor, owner, mutation);
+  const result = await runWorkflowMutation(host, context, { name, args, kind: "tool" }, bound, actor, owner, mutation, signal);
   signal?.throwIfAborted();
   actor.authority?.verify();
   return result;
 }
 
 async function runWorkflowMutation(host: WorkflowServiceHost, context: BuildContext, action: WorkflowToolAction,
-  route: WorkflowServiceRoute, actor: WorkflowServiceActor, owner?: string, mutation?: WorkflowAgentMutation) {
+  route: WorkflowServiceRoute, actor: WorkflowServiceActor, owner?: string, mutation?: WorkflowAgentMutation, requestSignal?: AbortSignal) {
   const { name, args } = action, { caller } = actor;
   if (name === "workflow.create") return createRun(host, context, action, actor, route, mutation);
   if (name === "workflow.attach_reference") {
@@ -720,15 +743,17 @@ async function runWorkflowMutation(host: WorkflowServiceHost, context: BuildCont
     const agent = actor.agent && mutation && { binding: actor.agent, operation: mutation.operation, contextRevision: context.contextRevision };
     return attachReplicationReference(host, context, args, scope, route.scene.head, agent);
   }
-  return runWorkflowStep(host, context, action, route, actor, owner, mutation).catch(error => {
+  return runWorkflowStep(host, context, action, route, actor, owner, mutation, requestSignal).catch(error => {
     if (!(error instanceof WorkflowStorageError)) throw error;
+    if (requestSignal?.aborted && Object.is(requestSignal.reason, route.scope.signal.reason)) throw error;
     checkProjectLiveScope(route.scope);
     return workflowStorageRefusal(error.failure);
   });
 }
 
 async function runWorkflowStep(host: WorkflowServiceHost, context: BuildContext, action: WorkflowToolAction,
-  route: WorkflowServiceRoute, actor: WorkflowServiceActor, owner?: string, mutation?: WorkflowAgentMutation): Promise<Record<string, unknown>> {
+  route: WorkflowServiceRoute, actor: WorkflowServiceActor, owner?: string, mutation?: WorkflowAgentMutation,
+  requestSignal?: AbortSignal): Promise<Record<string, unknown>> {
   const { args } = action, { caller, windowId } = actor;
   const step = readWorkflowStep(args, caller, owner, windowId);
   if (args.expectedProjectId !== context.projectId) throw workflowConflict();
@@ -745,7 +770,7 @@ async function runWorkflowStep(host: WorkflowServiceHost, context: BuildContext,
   const abort = new AbortController();
   const combined = AbortSignal.any([signal, abort.signal]);
   const invoke = () => {
-    if (!isNextGateStep(step)) return applyStep(host, context, step, { route, actor, action: binding, mutation, signal: combined });
+    if (!isNextGateStep(step)) return applyStep(host, context, step, { route, actor, action: binding, mutation, signal: combined, requestSignal });
     const scope = bindWorkflowToolScope(route, actor, combined);
     return executeReplicationUntilGate(host, context, args, step, operation, digest, scope, child => {
       checkProjectLiveScope(scope);
@@ -753,7 +778,7 @@ async function runWorkflowStep(host: WorkflowServiceHost, context: BuildContext,
       verifyChildArguments(args, step, operation, childArgs);
       const childRoute = Object.freeze({ ...route, scope });
       return runWorkflowStep(host, context, { kind: "tool", name: "workflow.step", args: childArgs }, childRoute,
-        { ...actor, agent: undefined }, owner);
+        { ...actor, agent: undefined }, owner, undefined, requestSignal);
     }, mutation);
   };
   const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
