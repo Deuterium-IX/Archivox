@@ -1,0 +1,175 @@
+// Declarative, bounded geometry only. Model output never runs as code or game commands.
+const base = 'air stone grass_block dirt coarse_dirt cobblestone mossy_cobblestone smooth_stone ' +
+  'stone_bricks mossy_stone_bricks cracked_stone_bricks chiseled_stone_bricks bricks ' +
+  'deepslate cobbled_deepslate polished_deepslate deepslate_bricks deepslate_tiles ' +
+  'sandstone red_sandstone smooth_sandstone quartz_block smooth_quartz quartz_pillar ' +
+  'glass tinted_glass terracotta clay glowstone sea_lantern iron_block gold_block';
+const woods = 'oak dark_oak spruce birch jungle acacia mangrove cherry';
+const colors = 'white light_gray gray black red orange yellow lime green cyan light_blue blue purple magenta pink brown';
+const materials = new Set(base.split(' '));
+for (const [prefixes, suffixes] of [[woods, 'log planks wood'], [colors, 'concrete wool terracotta stained_glass']]) {
+  for (const prefix of prefixes.split(' ')) for (const suffix of suffixes.split(' ')) {
+    materials.add(prefix + '_' + suffix);
+  }
+}
+
+export const instructions = [
+  '输出一个 JSON 对象，形如 {"ops":[["box","stone",0,0,0,6,0,6],["arch","bricks",0,1,3,6,6,3]]}。',
+  '每个绘制操作是 [类型,材料,x1,y1,z1,x2,y2,z2]，局部 XYZ 整数坐标含两端，X 向东，Z 向南，Y 向上。后画覆盖先画，air 只挖本设计。',
+  'box 实心长方体（两端相同即单格），shell 仅画长方体六个外表面，line 六面连续线段。',
+  'ellipse 实心椭圆柱，ring 空心椭圆筒，均以 XZ 包围框确定底面，从最小 Y 到最大 Y。arch 竖直半椭圆拱，X 或 Z 必须固定，另一方向跨度至少 3 格，最低 Y 为拱脚，最高 Y 为拱顶。',
+  '["repeat",次数,dx,dy,dz,[子操作...]] 含原件，按位移重复 1~64 次。["mirror","x"或"z",对称轴整数坐标,[子操作...]] 画原件和镜像。嵌套最多 4 层。',
+  '允许的材料：' + base + '。木种 ' + woods + ' 可接 _log/_planks/_wood。颜色 ' + colors + ' 可接 _concrete/_wool/_terracotta/_stained_glass。原木、木头、quartz_pillar 可选 [axis=x]、[axis=y] 或 [axis=z]。',
+  '每个独立结构须以相邻面连到 y=0 基座，斜角接触不算。不得悬空。展开后 x,z 在 -127..127，y 在 0..127，整体必须放得进实际选区。每组最多 256 条操作，展开最多 4096 条，累计扫描 524288 格，同时最多 32768 个方块。'
+].join('\n');
+
+function fail(path, reason) {
+  throw new Error(path + '：' + reason);
+}
+
+function material(value, path) {
+  if (typeof value !== 'string' || value.length > 64) fail(path, '需要短材料名');
+  const state = value.replace(/^minecraft:/, '');
+  const name = state.replace(/\[axis=[xyz]\]$/, '');
+  if (!materials.has(name) || (name !== state && !/(?:_log|_wood|^quartz_pillar)$/.test(name))) {
+    fail(path, '不支持材料 ' + value + '，请用允许的原版静态方块');
+  }
+  return state === 'air' ? null : 'minecraft:' + state;
+}
+
+// Rasterize each diagonal as a face-connected staircase, including in 3D.
+function line(start, end, emit) {
+  const delta = end.map((n,i) => n - start[i]);
+  const length = Math.max(...delta.map(Math.abs));
+  const p = [...start];
+  emit(...p);
+  for (let t=1; t<=length; t++) {
+    for (const i of [1,0,2]) {
+      const n = start[i] + Math.sign(delta[i]) * Math.round(t * Math.abs(delta[i]) / length);
+      if (n !== p[i]) {
+        p[i] = n;
+        emit(...p);
+      }
+    }
+  }
+}
+
+function arch(x,y,z,X,Y,Z,emit,path) {
+  const width = X-x + Z-z;
+  if ((X !== x && Z !== z) || width < 2 || y === Y) {
+    fail(path, 'arch 要求 X 或 Z 固定，宽至少 3 格，高至少 2 格');
+  }
+  const point = (u,v) => [x===X ? x : x+u, v, z===Z ? z : z+u];
+  const middle = Math.floor(width/2);
+  for (const right of [false,true]) {
+    let prev = point(right ? width : 0, y);
+    for (let i=1; i<=middle; i++) {
+      const rise = Math.round((Y-y)*Math.sqrt(1-(1-i/middle)**2));
+      const next = point(right ? width-i : i, y+rise);
+      line(prev,next,emit);
+      prev = next;
+    }
+  }
+}
+
+// All inputs have been range-checked. Charge before iterating potentially large volumes.
+function draw(type,a,b,emit,charge,path) {
+  const [x,y,z] = a.map((n,i)=>Math.min(n,b[i]));
+  const [X,Y,Z] = a.map((n,i)=>Math.max(n,b[i]));
+  if (type === 'line' || type === 'arch') {
+    charge(X-x + (Y-y)*2 + Z-z + 2);
+    if (type === 'line') line(a,b,emit);
+    else arch(x,y,z,X,Y,Z,emit,path);
+    return;
+  }
+  if (!['box','shell','ellipse','ring'].includes(type)) fail(path, '未知几何操作');
+  const w = X-x+1, d = Z-z+1;
+  charge(w*d*(Y-y+1));
+  for (let i=x; i<=X; i++) for (let k=z; k<=Z; k++) {
+    if (type === 'ellipse' || type === 'ring') {
+      const u = Math.abs(2*i-X-x), v = Math.abs(2*k-Z-z);
+      // On thin even-width ellipses the exact midpoint lies between two blocks.
+      // Include both nearest cells so each requested extremity is represented.
+      if (u>1 && v>1 && (u/w)**2 + (v/d)**2 > 1) continue;
+      // Keep the edge adjacent to the exterior even diagonally, so rings stay connected.
+      if (type==='ring' && ((u+2)/w)**2 + ((v+2)/d)**2 <= 1) continue;
+    }
+    for (let j=y; j<=Y; j++) {
+      if (type==='shell' && i>x && i<X && j>y && j<Y && k>z && k<Z) continue;
+      emit(i,j,k);
+    }
+  }
+}
+
+// Coordinates are bounded to 255 x 128 x 255, leaving a guard cell between rows.
+const key = (x,y,z) => x + z*256 + y*65536;
+function checkSupports(cells) {
+  const queue = [], seen = new Set();
+  for (const [id,[,y]] of cells) if (y===0) {
+    queue.push(id);
+    seen.add(id);
+  }
+  if (!queue.length) fail('ops', '需要至少一个位于 y=0 的地基方块');
+  for (let i=0; i<queue.length; i++) {
+    for (const delta of [1,-1,256,-256,65536,-65536]) {
+      const next = queue[i]+delta;
+      if (cells.has(next) && !seen.has(next)) {
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  if (cells.size !== seen.size) {
+    const [,block] = [...cells].find(([id])=>!seen.has(id));
+    fail('ops', '发现悬空方块 ' + block.slice(0,3).join(',') + '，请用 line 或立柱按面连接到地基');
+  }
+}
+
+const bounded = n => Number.isInteger(n) && Math.abs(n)<=127;
+export function compileDesign(design) {
+  const cells = new Map();
+  let budget = 524288, remaining = 4096;
+  function visit(ops, path, depth, sx,sz,tx,ty,tz) {
+    if (depth>4) fail(path, '嵌套超过 4 层');
+    if (!Array.isArray(ops) || !ops.length || ops.length>256) fail(path, '需要 1~256 条操作');
+    for (let n=0; n<ops.length; n++) {
+      const op = ops[n], at = path + '[' + n + ']';
+      if (--remaining<0) fail(at, '展开后操作数超过 4096');
+      if (!Array.isArray(op)) fail(at, '每条操作必须是数组');
+      const type = op[0];
+      if (type==='repeat') {
+        if (op.length!==6 || !op.slice(1,5).every(bounded) || op[1]<1 || op[1]>64) {
+          fail(at, '需要 ["repeat",1~64,dx,dy,dz,[子操作]]');
+        }
+        for (let i=0; i<op[1]; i++) {
+          visit(op[5],at+'[5]',depth+1,sx,sz,tx+sx*i*op[2],ty+i*op[3],tz+sz*i*op[4]);
+        }
+      } else if (type==='mirror') {
+        if (op.length!==4 || !['x','z'].includes(op[1]) || !bounded(op[2])) {
+          fail(at, '需要 ["mirror","x"或"z",轴整数坐标,[子操作]]');
+        }
+        visit(op[3],at+'[3]',depth+1,sx,sz,tx,ty,tz);
+        const dx = op[1]==='x' ? -sx : sx, dz = op[1]==='z' ? -sz : sz;
+        visit(op[3],at+'[3]',depth+1,dx,dz,tx+(sx-dx)*op[2],ty,tz+(sz-dz)*op[2]);
+      } else {
+        if (op.length!==8 || !op.slice(2).every(bounded)) fail(at, '需要 [类型,材料,x1,y1,z1,x2,y2,z2]，整数坐标绝对值不超过 127');
+        const state = material(op[1],at);
+        const point = i => [sx*op[i]+tx,op[i+1]+ty,sz*op[i+2]+tz];
+        const a = point(2), b = point(5);
+        if (![...a,...b].every(bounded) || a[1]<0 || b[1]<0) fail(at, '展开后坐标超界，x,z=-127..127，y=0..127');
+        draw(type,a,b,(x,y,z)=>{
+          const id = key(x,y,z);
+          if (state) cells.set(id,[x,y,z,state]);
+          else cells.delete(id);
+          if (cells.size>32768) fail(at, '方块数超过 32768，请缩小或改用空心结构');
+        },amount=>{
+          budget -= amount;
+          if (budget<0) fail(at, '扫描体积超过 524288 格，请减少重复或缩小尺寸');
+        },at);
+      }
+    }
+  }
+  visit(design?.ops, 'ops', 0, 1,1,0,0,0);
+  checkSupports(cells);
+  return {blocks:[...cells.values()]};
+}

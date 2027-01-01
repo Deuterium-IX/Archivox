@@ -1,0 +1,91 @@
+// Windows, an isolated local NeoForge 21.1.248 server, never the original client directory.
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join,resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as wait } from 'node:timers/promises';
+import assert from 'node:assert/strict';
+import { request } from './live.mjs';
+import { createWorker,serve } from './wishes.mjs';
+
+const cwd=resolve(process.argv[2]||'../dx-server');
+const smoke=process.argv.includes('--smoke');
+const props=await readFile(join(cwd,'server.properties'),'utf8');
+assert(/^server-ip=127\.0\.0\.1\r?$/m.test(props) && /^level-type=minecraft\\?:flat\r?$/m.test(props),'Requires loopback superflat test server');
+process.env.ARCHIVOX_TOKEN=randomBytes(32).toString('hex');
+process.env.ARCHIVOX_PORT='18769';
+const java=process.env.JAVA_HOME?join(process.env.JAVA_HOME,'bin/java.exe'):'java';
+const args=['-Xms2G','-Xmx8G','-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-Duser.language=en','-Djava.awt.headless=true'];
+if(smoke)args.push('-Djdk.net.hosts.file=local.hosts');
+args.push('@libraries/net/neoforged/neoforge/21.1.248/win_args.txt','nogui');
+const env=Object.fromEntries(['SystemRoot','Path','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','ARCHIVOX_PORT','ARCHIVOX_TOKEN'].map(k=>[k,process.env[k]]));
+const server=spawn(java,args,{cwd,env,stdio:['pipe','inherit','inherit']});
+const end=once(server,'exit');
+const stop=new AbortController();
+server.once('exit',()=>stop.abort());
+server.stdin.on('error',()=>{});
+function send(line){ server.stdin.write(line+'\n') }
+process.on('SIGINT',()=>{stop.abort();send('stop')});
+const box={dimension:'minecraft:overworld',min:[0,-61,0],max:[31,-25,31]};
+async function check(){
+  const before=await request('scan',box);
+  assert.equal(before.blocks.length,1024,'Use an empty, isolated flat plot');
+  const worker=createWorker();
+  async function command(line,action){
+    send('wish '+line);
+    for(let i=0;i<80;i++){
+      await wait(250);
+      const task=await request('poll',{});
+      if(!task.job)continue;
+      assert.equal(task.player,'console');
+      assert.equal(task.action,action);
+      if(action==='plan')assert.equal(task.wish,line);
+      const result=await worker(task);
+      console.log('WISH_RESULT',JSON.stringify(result));
+      return result;
+    }
+    throw Error('Command did not dispatch: '+action);
+  }
+  const preview=await command('用橙色与白色建一枚正在起飞的太空火箭，有四片尾翼、圆形舷窗、发光引擎和发射平台，整体不超过 23 格高。','plan');
+  assert.deepEqual((await request('scan',box)).blocks,before.blocks);
+  const built=await command('build','build');
+  try {
+    assert.equal(built.id,preview.id);
+    assert.equal(built.verified,true);
+    assert.equal(built.count,preview.count);
+    assert.equal((await request('scan',box)).blocks.length,1024+built.count);
+  } finally {
+    assert.equal((await command('undo','undo')).count,built.count);
+  }
+  assert.deepEqual((await request('scan',box)).blocks,before.blocks);
+  console.log('PASS: Deuterium IX wish → Codex → preview → build → verify → undo');
+}
+
+try {
+  let ready=false;
+  for(let i=0;i<300&&!stop.signal.aborted;i++){
+    try {
+      await request('scan',{...box,max:box.min});
+      ready=true;
+      break;
+    }
+    catch(e) {if(e.message.includes('Chunk not loaded')){ready=true;break}await wait(1000)}
+  }
+  if(!ready)throw Error('Bridge failed to start within 300s');
+  send('forceload add 0 0 31 31');
+  if(smoke)send('gamerule randomTickSpeed 0');
+  await wait(1800);
+  if(smoke)await check();
+  else {
+    console.log('就绪。输入 wish 空格加愿望，确认用 wish build，撤销用 wish undo，关服用 stop。');
+    const input=createInterface({input:process.stdin});
+    input.on('line',line=>send(line.replace(/^\//,'')));
+    server.once('exit',()=>{input.close();process.stdin.unref?.()});
+    await serve({signal:stop.signal,onResult:r=>console.log('WISH_RESULT',JSON.stringify(r))});
+  }
+} finally {
+  if(!stop.signal.aborted)send('stop');
+  await end;
+}

@@ -48,7 +48,7 @@ export function createAgent(call=request, dir=resolve(process.env.ARCHIVOX_HOME 
   return async (name, args={}) => {
     if (name === 'get_player_position') return call('player',{player:args.player});
     if (name === 'get_selection') return call('selection',{player:args.player});
-    if (name === 'undo_build') return call('undo',{id:args.id});
+    if (name === 'undo_build') return call('undo',{id:args.id,job:args.job});
     if (name === 'validate_build' || name === 'execute_build') {
       const p = plans.get(args.id);
       if (!p || Date.now() > p.expiry) throw Error('Unknown or expired plan. Generate a new preview.');
@@ -58,7 +58,7 @@ export function createAgent(call=request, dir=resolve(process.env.ARCHIVOX_HOME 
       if (!plans.delete(args.id)) throw Error('Plan already submitted');
       let receipt;
       try {
-        receipt = await call('build',{...p.box, id:args.id, changes:p.changes});
+        receipt = await call('build',{...p.box, id:args.id, job:args.job, changes:p.changes});
       } catch(e) {
         throw Error(e.message + ' | Check server log and journal for ' + args.id + ' before retrying.');
       }

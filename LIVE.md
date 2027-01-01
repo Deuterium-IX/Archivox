@@ -1,6 +1,6 @@
 # Archivox Live · 在现有服务器选区建造
 
-Deuterium-IX 分支，实验版 0.1.0。基于 Archivox 2.1.1，新增独立的本地 MCP 服务和专用服 Mod。复用上游 Sponge 蓝图编解码器。原桌面端仍以 Java 1.20.1 为目标，在线桥接针对 **Java 1.21.1 / NeoForge 21.1.248**。
+Deuterium-IX 分支，实验版 0.2.0。基于 Archivox 2.1.1，新增独立的本地 MCP 服务和专用服 Mod。复用上游 Sponge 蓝图编解码器。原桌面端仍以 Java 1.20.1 为目标，在线桥接针对 **Java 1.21.1 / NeoForge 21.1.248**。
 
 ## 先在测试服试建
 
@@ -14,7 +14,7 @@ pnpm test:live
 ./server-bridge/build-local.ps1 -Server ../ax-server
 ```
 
-将 server-bridge/build/libs/archivox-bridge-0.1.0.jar 放到**服务端** mods 目录。可选安装 WorldEdit 7.3.8 以读取玩家长方体选区。写入使用 NeoForge 服务端原生接口，WorldEdit 的 //undo 和领地插件不负责这些写入。
+将 server-bridge/build/libs/archivox-bridge-0.2.0.jar 放到**服务端** mods 目录。可选安装 WorldEdit 7.3.8 以读取玩家长方体选区。写入使用 NeoForge 服务端原生接口，WorldEdit 的 //undo 和领地插件不负责这些写入。
 
 首次创建独立测试服时请自行阅读并接受 Minecraft EULA。在生成世界前将 server.properties 设为：
 
@@ -33,7 +33,7 @@ node packages/live-agent/demo.mjs ../ax-server
 node packages/live-agent/demo.mjs ../ax-server --mcp
 ```
 
-在交互模式依次输入「建一座中世纪城堡」「施工」「撤销」「退出」。输入新愿望会替换待施工方案。可用「撤销 回执ID」撤销更早的施工。可在游戏中加入 127.0.0.1:25589 查看结果，注意避开施工区域。控制台是四种参数化模板的演示，未内置语言模型或游戏聊天指令。
+在交互模式依次输入「建一座中世纪城堡」「施工」「撤销」「退出」。输入新愿望会替换待施工方案。可用「撤销 回执ID」撤销更早的施工。可在游戏中加入 127.0.0.1:25589 查看结果，注意避开施工区域。此 demo.mjs 仅演示四种参数化模板。使用游戏聊天与 Codex 自由设计请看 [游戏内许愿](WISH.md)。
 
 ## 在自己的地图上接入 Agent
 
@@ -77,4 +77,4 @@ tool_timeout_sec = 150
 - 安全边界是持有令牌的管理员。令牌可访问任何符合限制的已加载选区，木斧选区用于提供坐标，并非权限围栏。若只允许某个地块，需额外实现服务端权限控制。不要向不受信任的 Agent 或玩家开放。
 - 每个 MCP 进程最多保留 4 份计划，15 分钟有效。执行前重扫，发现变化要求重做。计划只提交一次。预览文件保留在磁盘。
 - 每次写入前记录 world/archivox-history 下的 JSON。断线或超时时服务器可能继续施工，先按计划 ID 查日志并回读，勿盲目重试。中断时尽量回滚，已卸载或被改过的格子会跳过并记录坐标。检查 .interrupted.json 并由管理员处理残留。突然断电、物理更新和自然变化不能保证自动恢复。撤销不会恢复实体或游戏刻变化。
-- 本地测试覆盖独立专用服、MCP、模板、蓝图、回读及撤销。联网玩家的 WorldEdit 选区、完整整合包兼容性及高负载表现尚待实测。
+- 本地测试覆盖独立专用服、MCP、模板、蓝图、回读及撤销。联网玩家的 WorldEdit 选区、全部模组玩法兼容性及高负载表现尚待实测。

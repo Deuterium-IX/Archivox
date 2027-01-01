@@ -73,6 +73,9 @@ final class Edit {
         }
         if (undo && !Files.isRegularFile(journal)) throw new IllegalArgumentException("Unknown or already undone id");
         plan = undo ? JsonParser.parseString(Files.readString(journal)).getAsJsonObject() : request;
+        if (undo && request.has("wishOwner") && !request.get("wishOwner").equals(plan.get("wishOwner"))) {
+            throw new IllegalArgumentException("This build belongs to a different player");
+        }
         region = Region.parse(server, plan);
         level = region.level();
         rows = plan.getAsJsonArray("changes");

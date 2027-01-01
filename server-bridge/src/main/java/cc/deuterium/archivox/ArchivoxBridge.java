@@ -33,8 +33,11 @@ public final class ArchivoxBridge {
     private ExecutorService worker;
     private volatile boolean stopping;
     private volatile Job active;
+    private final Wishes wishes = new Wishes();
 
     public ArchivoxBridge() {
+        NeoForge.EVENT_BUS.addListener(wishes::register);
+        NeoForge.EVENT_BUS.addListener(wishes::logout);
         NeoForge.EVENT_BUS.addListener(this::start);
         NeoForge.EVENT_BUS.addListener(this::tick);
         NeoForge.EVENT_BUS.addListener(this::stop);
@@ -55,6 +58,7 @@ public final class ArchivoxBridge {
             http.setExecutor(worker);
             http.createContext("/", exchange -> handle(exchange, expected));
             http.start();
+            wishes.enabled = true;
             LOG.info("Archivox listening on 127.0.0.1:{}", http.getAddress().getPort());
         } catch (Exception e) {
             LOG.error("Cannot start Archivox bridge", e);
@@ -110,7 +114,7 @@ public final class ArchivoxBridge {
         Job job = active;
         if (job == null || job.done.isDone()) return;
         try {
-            Object result = job.advance(event.getServer());
+            Object result = job.advance(event.getServer(), wishes);
             if (result != null) job.done.complete(result);
         } catch (Exception ex) {
             if (job.edit != null && job.edit.beginRollback(ex)) return;
@@ -141,15 +145,20 @@ public final class ArchivoxBridge {
             this.request = request;
         }
 
-        Object advance(MinecraftServer server) throws Exception {
+        Object advance(MinecraftServer server, Wishes wishes) throws Exception {
             return switch (path) {
+                case "/poll" -> wishes.poll(server);
+                case "/reply" -> wishes.reply(server, request);
                 case "/player", "/selection" -> Players.inspect(server, request, path.equals("/selection"));
                 case "/scan" -> {
                     if (scan == null) scan = new Region.Scan(Region.parse(server, request));
                     yield scan.advance();
                 }
                 case "/build", "/undo", "/validate" -> {
-                    if (edit == null) edit = new Edit(server, request, path);
+                    if (edit == null) {
+                        wishes.authorize(server, request, path);
+                        edit = new Edit(server, request, path);
+                    }
                     yield edit.advance();
                 }
                 default -> throw new IllegalArgumentException("Unknown route");
