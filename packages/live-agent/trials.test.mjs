@@ -37,3 +37,12 @@ test('Rejects implicit earthwork, missing house, duplicates and failed native un
     return r;
   }}),/试建未通过/);
 });
+test('A two-block porch must not conceal an inaccessible room',()=>{
+  const t=simulateCandidate(scan,'茶室',{ops:[
+    ['box','stone',0,0,0,8,0,8],
+    ['shell','oak_planks',1,0,2,7,4,8]
+  ]});
+  assert.equal(t.metrics.reachableRatio,1);
+  assert.equal(t.repairs.length,1);
+  assert(t.score>t.preScore);
+});

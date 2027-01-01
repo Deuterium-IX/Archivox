@@ -185,7 +185,7 @@ function clearDoors(world,rows,plots){
         if(pending.length&&i>=1&&clear(world,a,y,c+1)){
           for(const k of pending)cut.add(k);
         }
-        if(i>0)break;
+        if(pending.length)break;
       }
       for(const h of [y+1,y+2])if(world.get(a,h,c)!==AIR)pending.push(key(a,h,c));
       if(pending.length>4||pending.some(k=>!proposed.has(k)))break;
@@ -316,13 +316,16 @@ export function assess(scan,changes,summary={}, {repair=true}={}){
     repairs.push('为 '+fixed+' 个悬空结构补齐 '+supports.length+' 格支撑');
   }
   let paths=inspect(world,changes,summary,plots);
-  if(repair&&plots.length&&paths.reachableEntrances<plots.length){
+  if(repair&&plots.length&&(paths.reachableEntrances<plots.length||paths.reachableRatio<0.9)){
     const cut=clearDoors(world,changes,plots);
     if(cut.size){
       const repaired=changes.filter(row=>!cut.has(key(...row)));
       const candidate=base.branch().apply(repaired);
       const next=inspect(candidate,repaired,summary,plots);
-      if(next.reachableEntrances>paths.reachableEntrances&&foundations(candidate,repaired,false).floating<=floating){
+      // A deep porch can be reachable while the room behind it is sealed.
+      const improves=next.reachableEntrances>paths.reachableEntrances||
+        (next.reachableEntrances===paths.reachableEntrances&&next.reachableRatio>paths.reachableRatio);
+      if(improves&&foundations(candidate,repaired,false).floating<=floating){
         world=candidate;changes=repaired;paths=next;
         repairs.push('取消 '+cut.size+' 格拟建方块，疏通入口并复查支撑');
       }
