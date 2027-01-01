@@ -1,3 +1,5 @@
+> **Deuterium-IX 分支** · [在已有地图上使用 Archivox Live](LIVE.md) 支持 NeoForge 1.21.1 专用服选区扫描、Agent 规划、预览、施工与撤销。下方上游发行包未包含此扩展。
+
 <div align="center">
 
 # Archivox

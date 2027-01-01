@@ -8,6 +8,8 @@
     "node": ">=24"
   },
   "scripts": {
+    "live": "node packages/live-agent/mcp.mjs",
+    "test:live": "node --test packages/live-agent/*.test.mjs",
     "voxel": "node apps/cli/voxel.mjs",
     "relay": "node apps/relay/server.mjs",
     "serve:web": "node apps/web/server.mjs",

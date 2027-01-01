@@ -1,0 +1,159 @@
+package cc.deuterium.archivox;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.mojang.logging.LogUtils;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import net.minecraft.server.MinecraftServer;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import org.slf4j.Logger;
+
+@Mod(value = "archivox_bridge", dist = Dist.DEDICATED_SERVER)
+public final class ArchivoxBridge {
+    static final Logger LOG = LogUtils.getLogger();
+    static final Gson JSON = new Gson();
+    private static final int MAX_BYTES = 8 * 1024 * 1024;
+    private HttpServer http;
+    private ExecutorService worker;
+    private volatile boolean stopping;
+    private volatile Job active;
+
+    public ArchivoxBridge() {
+        NeoForge.EVENT_BUS.addListener(this::start);
+        NeoForge.EVENT_BUS.addListener(this::tick);
+        NeoForge.EVENT_BUS.addListener(this::stop);
+    }
+
+    private void start(ServerStartedEvent event) {
+        String token = System.getenv("ARCHIVOX_TOKEN");
+        if (token == null || token.isBlank() || token.length() < 16) {
+            LOG.warn("Archivox disabled: supply ARCHIVOX_TOKEN (at least 16 characters)");
+            return;
+        }
+        try {
+            int port = Integer.parseInt(System.getenv().getOrDefault("ARCHIVOX_PORT", "18765"));
+            byte[] expected = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
+            http = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 16);
+            // One HTTP worker serializes all operations. Only tick() may access the world.
+            worker = Executors.newSingleThreadExecutor();
+            http.setExecutor(worker);
+            http.createContext("/", exchange -> handle(exchange, expected));
+            http.start();
+            LOG.info("Archivox listening on 127.0.0.1:{}", http.getAddress().getPort());
+        } catch (Exception e) {
+            LOG.error("Cannot start Archivox bridge", e);
+        }
+    }
+
+    private void handle(HttpExchange exchange, byte[] expected) throws IOException {
+        try (exchange) {
+            String auth = exchange.getRequestHeaders().getFirst("Authorization");
+            if (auth == null || !MessageDigest.isEqual(expected, auth.getBytes(StandardCharsets.UTF_8))) {
+                respond(exchange, 401, Map.of("error", "Unauthorized"));
+                return;
+            }
+            if (!"POST".equals(exchange.getRequestMethod())) {
+                respond(exchange, 405, Map.of("error", "POST required"));
+                return;
+            }
+            byte[] bytes = exchange.getRequestBody().readNBytes(MAX_BYTES + 1);
+            if (bytes.length > MAX_BYTES) {
+                respond(exchange, 413, Map.of("error", "Request exceeds 8 MiB"));
+                return;
+            }
+            JsonObject request;
+            try {
+                request = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+            } catch (RuntimeException ex) {
+                respond(exchange, 400, Map.of("error", "Expected JSON object"));
+                return;
+            }
+            Job job = new Job(exchange.getRequestURI().getPath(), request);
+            active = job;
+            if (stopping) return;
+            try {
+                respond(exchange, 200, job.done.get());
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            } catch (ExecutionException ex) {
+                respond(exchange, 409, Map.of("error", String.valueOf(ex.getCause().getMessage())));
+            } finally {
+                active = null;
+            }
+        }
+    }
+
+    private void respond(HttpExchange exchange, int code, Object result) throws IOException {
+        byte[] payload = JSON.toJson(result).getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        exchange.sendResponseHeaders(code, payload.length);
+        exchange.getResponseBody().write(payload);
+    }
+
+    private void tick(ServerTickEvent.Post event) {
+        Job job = active;
+        if (job == null || job.done.isDone()) return;
+        try {
+            Object result = job.advance(event.getServer());
+            if (result != null) job.done.complete(result);
+        } catch (Exception ex) {
+            if (job.edit != null && job.edit.beginRollback(ex)) return;
+            job.done.completeExceptionally(ex);
+        }
+    }
+
+    private void stop(ServerStoppingEvent event) {
+        stopping = true;
+        Job job = active;
+        if (job != null && !job.done.isDone()) {
+            if (job.edit != null) job.edit.abort();
+            job.done.completeExceptionally(new IllegalStateException("Server stopping"));
+        }
+        if (http != null) http.stop(0);
+        if (worker != null) worker.shutdownNow();
+    }
+
+    private static final class Job {
+        final String path;
+        final JsonObject request;
+        final CompletableFuture<Object> done = new CompletableFuture<>();
+        Region.Scan scan;
+        Edit edit;
+
+        Job(String path, JsonObject request) {
+            this.path = path;
+            this.request = request;
+        }
+
+        Object advance(MinecraftServer server) throws Exception {
+            return switch (path) {
+                case "/player", "/selection" -> Players.inspect(server, request, path.equals("/selection"));
+                case "/scan" -> {
+                    if (scan == null) scan = new Region.Scan(Region.parse(server, request));
+                    yield scan.advance();
+                }
+                case "/build", "/undo", "/validate" -> {
+                    if (edit == null) edit = new Edit(server, request, path);
+                    yield edit.advance();
+                }
+                default -> throw new IllegalArgumentException("Unknown route");
+            };
+        }
+    }
+}
