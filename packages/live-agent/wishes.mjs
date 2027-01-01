@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createAgent,request } from './live.mjs';
 import { designForSite } from './architect.mjs';
-import { isometric } from './isometric.mjs';
+import { isometric,siteView } from './isometric.mjs';
 
 export function createWorker({call=request,generate,dir=resolve(process.env.ARCHIVOX_HOME||'.archivox-live')}={}) {
   const live=createAgent(call,dir);
@@ -46,16 +46,24 @@ export function createWorker({call=request,generate,dir=resolve(process.env.ARCH
       const {design,blueprint,attempt}=await designForSite(scan,wish,{
         previous,generate,progress:message=>reply(message,{done:false})
       });
-      const preview=await live('generate_plan',{...box,blocks:blueprint.blocks});
+      let ghost,site;
+      const preview=await live('generate_plan',{...box,blocks:blueprint?.blocks,
+        district:design.district,bridge:design.bridge,brush:design.brush},(blocks,fresh)=>{ghost=blocks;site=fresh});
       await live('validate_build',{id:preview.id});
       await writeFile(join(dir,preview.id+'.json'),JSON.stringify(design,null,2));
       const modelView=join(dir,preview.id+'.iso.svg');
-      await writeFile(modelView,isometric(blueprint.blocks));
-      const message=design.title+' · '+preview.size.join('×')+' · '+preview.count+' 格 · 起点 '+preview.origin.join(', ')+
-        '。输入 /wish build 施工，/wish cancel 取消，或继续 /wish 描述修改。预览 '+preview.id+'.iso.svg';
-      await reply(message,{planId:preview.id});
+      const [x0,y0,z0]=preview.origin;
+      await writeFile(modelView,isometric(ghost.map(([x,y,z,state])=>[x-x0,y-y0,z-z0,state])));
+      const terrainView=join(dir,preview.id+'.site.svg');
+      await writeFile(terrainView,siteView(site,ghost));
+      const detail=preview.type==='brush'?' · 放置 '+preview.stamped+'/'+preview.requested+' 件':
+        preview.type==='district'?' · '+preview.plots.length+' 栋，沿路 '+preview.stamped+' 件':
+        preview.type==='bridge'?' · 跨水 '+preview.waterSpan+' 格':'';
+      const message=design.title+detail+' · '+preview.size.join('×')+' · '+preview.count+' 格 · 起点 '+preview.origin.join(', ')+
+        '。/wish preview 显隐，/wish build 施工，/wish cancel 取消，或继续 /wish 描述修改。预览 '+preview.id+'.iso.svg';
+      await reply(message,{planId:preview.id,ghost});
       state.preview={...preview,design};
-      return {action,...preview,modelView,attempt,title:design.title};
+      return {action,...preview,modelView,terrainView,attempt,title:design.title};
     } catch(e) {
       await reply('未完成：'+e.message.slice(0,240),{ok:false}).catch(()=>{});
       throw e;

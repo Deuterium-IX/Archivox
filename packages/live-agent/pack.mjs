@@ -11,7 +11,8 @@ import { request } from './live.mjs';
 import { createWorker,serve } from './wishes.mjs';
 
 const cwd=resolve(process.argv[2]||'../dx-server');
-const smoke=process.argv.includes('--smoke');
+const urban=process.argv.includes('--urban');
+const smoke=urban||process.argv.includes('--smoke');
 const props=await readFile(join(cwd,'server.properties'),'utf8');
 assert(/^server-ip=127\.0\.0\.1\r?$/m.test(props) && /^level-type=minecraft\\?:flat\r?$/m.test(props),'Requires loopback superflat test server');
 process.env.ARCHIVOX_TOKEN=randomBytes(32).toString('hex');
@@ -20,6 +21,7 @@ const java=process.env.JAVA_HOME?join(process.env.JAVA_HOME,'bin/java.exe'):'jav
 const args=['-Xms2G','-Xmx8G','-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-Duser.language=en','-Djava.awt.headless=true'];
 if(smoke)args.push('-Djdk.net.hosts.file=local.hosts');
 args.push('@libraries/net/neoforged/neoforge/21.1.248/win_args.txt','nogui');
+if(urban)args.push('--world','ax-urban-'+Date.now());
 const env=Object.fromEntries(['SystemRoot','Path','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','ARCHIVOX_PORT','ARCHIVOX_TOKEN'].map(k=>[k,process.env[k]]));
 const server=spawn(java,args,{cwd,env,stdio:['pipe','inherit','inherit']});
 const end=once(server,'exit');
@@ -48,7 +50,27 @@ async function check(){
     }
     throw Error('Command did not dispatch: '+action);
   }
-  const preview=await command('用橙色与白色建一枚正在起飞的太空火箭，有四片尾翼、圆形舷窗、发光引擎和发射平台，整体不超过 23 格高。','plan');
+  if(urban){
+    const verify=async (wish,type)=>{
+      const original=await request('scan',box);
+      const p=await command(wish,'plan');
+      assert.equal(p.type,type);
+      assert.deepEqual((await request('scan',box)).blocks,original.blocks);
+      const r=await command('build','build');
+      try {
+        assert(r.verified);
+        assert.equal(r.id,p.id);
+        assert.equal((await request('scan',box)).blocks.length,original.blocks.length+p.count);
+      } finally {assert.equal((await command('undo','undo')).count,p.count)}
+      assert.deepEqual((await request('scan',box)).blocks,original.blocks);
+    };
+    await verify('建一个四栋建筑的日式街区，包含两栋小民居、茶馆和书屋。每栋宽深不超过9，北侧居中留门，用石砖路连接，沿路每隔5格盖印一盏路灯。','district');
+    send('fill 10 -61 0 21 -61 31 minecraft:water');
+    await wait(1400);
+    await verify('在河道上自动选址，从西岸到东岸建一座宽五格有灯光和栏杆的中式桥。','bridge');
+    console.log('PASS: district, street stamps, river crossing, preview, readback and undo');
+    return;
+  }
   assert.deepEqual((await request('scan',box)).blocks,before.blocks);
   const built=await command('build','build');
   try {

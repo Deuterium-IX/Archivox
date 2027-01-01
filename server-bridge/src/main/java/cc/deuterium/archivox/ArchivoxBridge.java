@@ -15,10 +15,14 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -37,10 +41,36 @@ public final class ArchivoxBridge {
 
     public ArchivoxBridge() {
         NeoForge.EVENT_BUS.addListener(wishes::register);
+        NeoForge.EVENT_BUS.addListener(this::registerControl);
         NeoForge.EVENT_BUS.addListener(wishes::logout);
         NeoForge.EVENT_BUS.addListener(this::start);
         NeoForge.EVENT_BUS.addListener(this::tick);
         NeoForge.EVENT_BUS.addListener(this::stop);
+    }
+
+    private void registerControl(RegisterCommandsEvent event) {
+        var root = Commands.literal("wish").requires(Wishes::allowed);
+        for (String action : new String[]{"pause", "resume", "abort", "progress"}) {
+            root.then(Commands.literal(action).executes(ctx -> control(ctx.getSource(), action)));
+        }
+        event.getDispatcher().register(root);
+    }
+
+    private int control(CommandSourceStack source, String action) {
+        Job job = active;
+        try {
+            if (!Wishes.allowed(source) || job == null || job.done.isDone() || job.edit == null) {
+                throw new IllegalArgumentException("没有你正在执行的施工或撤销任务。");
+            }
+            var player = source.getPlayer();
+            String owner = player == null ? "console" : player.getUUID().toString();
+            String result = job.edit.control(owner, action);
+            source.sendSystemMessage(Component.literal("[Archivox] " + result));
+            return 1;
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal("[Archivox] " + e.getMessage()));
+            return 0;
+        }
     }
 
     private void start(ServerStartedEvent event) {
@@ -111,6 +141,7 @@ public final class ArchivoxBridge {
     }
 
     private void tick(ServerTickEvent.Post event) {
+        wishes.tick(event.getServer());
         Job job = active;
         if (job == null || job.done.isDone()) return;
         try {
@@ -138,6 +169,7 @@ public final class ArchivoxBridge {
         final JsonObject request;
         final CompletableFuture<Object> done = new CompletableFuture<>();
         Region.Scan scan;
+        ProtectedBoxes protectedBoxes;
         Edit edit;
 
         Job(String path, JsonObject request) {
@@ -151,8 +183,14 @@ public final class ArchivoxBridge {
                 case "/reply" -> wishes.reply(server, request);
                 case "/player", "/selection" -> Players.inspect(server, request, path.equals("/selection"));
                 case "/scan" -> {
-                    if (scan == null) scan = new Region.Scan(Region.parse(server, request));
-                    yield scan.advance();
+                    if (scan == null) {
+                        Region area = Region.parse(server, request);
+                        protectedBoxes = new ProtectedBoxes(area);
+                        scan = new Region.Scan(area);
+                    }
+                    Object result = scan.advance();
+                    if (result == null) yield null;
+                    yield Map.of("blocks", ((Map<?,?>) result).get("blocks"), "protectedBoxes", protectedBoxes.describe());
                 }
                 case "/build", "/undo", "/validate" -> {
                     if (edit == null) {

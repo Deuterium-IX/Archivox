@@ -14,7 +14,7 @@ for await (const line of createInterface({input:process.stdin})) {
       case 'initialize': {
         const v = msg.params?.protocolVersion;
         send({id,result:{protocolVersion:versions.includes(v)?v:versions[0],
-          capabilities:{tools:{}},serverInfo:{name:'archivox-live',version:'0.2.0'}}});
+          capabilities:{tools:{}},serverInfo:{name:'archivox-live',version:'0.3.0'}}});
         break;
       }
       case 'ping': send({id,result:{}}); break;

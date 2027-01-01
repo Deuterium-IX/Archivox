@@ -1,33 +1,9 @@
-/**
- * Offline planning for the local server bridge. Coordinates are inclusive XYZ.
- * An opaque column cannot be built over even when its highest block is a tree
- * or tall grass. Natural-looking player builds cannot be identified reliably.
- */
+import { surface, renderPlan, planBridge } from "./terrain.mjs";
+export { renderPlan, planBridge };
+
 const AIR = "minecraft:air";
-const NATURAL = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|podzol|mycelium|stone|granite|diorite|andesite|deepslate|sand|red_sand|gravel|clay|mud|snow_block|terracotta|moss_block|netherrack|end_stone)$/;
 const MAX_CHANGES = 32768;
 const isPoint = p => Array.isArray(p) && p.length === 3 && p.every(Number.isSafeInteger);
-const nameOf = state => state.split("[", 1)[0];
-
-function surface({ min, max, blocks }) {
-  if (!isPoint(min) || !isPoint(max) || !Array.isArray(blocks)) throw Error("无效的扫描数据");
-  const [width, height, depth] = min.map((v, i) => max[i] - v + 1);
-  if (Math.min(width, height, depth) < 1 || width * height * depth > 1048576 ||
-      width * depth > 128 * 256 || blocks.length > width * height * depth) throw Error("扫描范围无效或过大");
-  const top = new Array(width * depth);
-  for (const [x, y, z, state] of blocks) {
-    if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || !Number.isSafeInteger(z) ||
-        typeof state !== "string" || x < min[0] || y < min[1] || z < min[2] ||
-        x > max[0] || y > max[1] || z > max[2]) throw Error("扫描方块超出选区或格式不正确");
-    const i = (z - min[2]) * width + x - min[0];
-    if (top[i] && top[i][1] >= y) continue;
-    const name = nameOf(state);
-    if (name === AIR) continue;
-    const kind = NATURAL.test(name) ? "terrain" : name === "minecraft:water" ? "water" : "obstacle";
-    top[i] = [x, y, z, kind];
-  }
-  return { width, depth, top };
-}
 
 export function analyze(scan) {
   const columns = surface(scan).top.filter(Boolean);
@@ -136,8 +112,9 @@ function shape({ type = "blueprint", style = "custom", blocks }) {
 
 // All candidate bounding boxes must fit on dry terrain. Prefer level sites,
 // balancing the total foundation volume against distance from the center.
-function findSite({ width, depth, top }, { min, max }, { size: [w, h, d] }) {
+function findSite({ width, depth, top }, { min, max }, { size: [w, h, d], blocks }) {
   let best;
+  const base = blocks.filter(b => b[1] === 0);
   for (let z = 0; z <= depth - d; z++) {
     candidate: for (let x = 0; x <= width - w; x++) {
       const distance = Math.abs(2 * x + w - width) + Math.abs(2 * z + d - depth);
@@ -148,56 +125,26 @@ function findSite({ width, depth, top }, { min, max }, { size: [w, h, d] }) {
         if (!col || col[3] !== "terrain" || col[1] + h > max[1]) continue candidate;
         high = Math.max(high, col[1]);
         low = Math.min(low, col[1]);
-        if (high - low > 4) continue candidate;
+        if (high - low > 12) continue candidate;
+        // A broad hillside is safe to support. A sudden cliff is not.
+        if ((dx && Math.abs(col[1] - top[(z + dz) * width + x + dx - 1][1]) > 4) ||
+            (dz && Math.abs(col[1] - top[(z + dz - 1) * width + x + dx][1]) > 4)) continue candidate;
         sum += col[1];
       }
       const score = distance + 8 * (high - sum / (w * d));
-      if (!best || score < best.score) best = { origin: [x + min[0], high + 1, z + min[2]], score };
+      if (best && score >= best.score) continue;
+      if (blocks.length + (high - low) * base.length > MAX_CHANGES) {
+        let count = blocks.length;
+        for (const [dx,,dz] of base) {
+          count += high - top[(z + dz) * width + x + dx][1];
+          if (count > MAX_CHANGES) continue candidate;
+        }
+      }
+      best = { origin: [x + min[0], high + 1, z + min[2]], score };
     }
   }
-  if (!best) throw Error("找不到合适地基，请选取包含自然地面、高差不超过 4 格、无障碍且上方空间足够的区域");
+  if (!best) throw Error("找不到合适地基，请选取包含自然地面、总高差不超过 12 格、相邻高差不超过 4 格、无障碍且上方空间足够的区域");
   return best.origin;
-}
-
-function preview({ width, depth, top }, min, changes, summary) {
-  // Group equal colors into paths rather than emitting one SVG element per
-  // block. Only numeric data and fixed labels enter the generated document.
-  const [x0, y0, z0] = summary.origin;
-  const [w, h, d] = summary.size;
-  const cells = Array.from(top, col => {
-    if (!col) return "#20303c";
-    if (col[3] === "water") return "#367aa2";
-    if (col[3] === "obstacle") return "#8a7470";
-    return "hsl(148, 22%, " + Math.max(20, Math.min(60, 38 + (col[1] - y0) * 3)) + "%)";
-  });
-  for (const [x, y, z] of changes) {
-    const lightness = Math.round(42 + 40 * (y - y0) / Math.max(1, h - 1));
-    cells[(z - min[2]) * width + x - min[0]] = "hsl(38, 88%, " + lightness + "%)";
-  }
-  const paths = new Map();
-  for (let i = 0; i < cells.length; i++) if (cells[i]) {
-    const path = paths.get(cells[i]) ?? [];
-    path.push("M" + (i % width) + " " + Math.floor(i / width) + "h1v1h-1z");
-    paths.set(cells[i], path);
-  }
-  const scale = 656 / Math.max(width, depth);
-  const left = (768 - width * scale) / 2;
-  const up = 422 - depth * scale / 2;
-  const layers = Array.from(paths, ([color, path]) => '<path fill="' + color + '" d="' + path.join("") + '"/>').join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="768" height="840" viewBox="0 0 768 840" font-family="Microsoft YaHei, sans-serif" fill="#eff5f4">
-<title>施工俯视图，亮度代表相对高度</title>
-<rect width="768" height="840" fill="#101e28"/>
-<text x="56" y="42" font-size="23" font-weight="bold">施工俯视图 · ${w} × ${d} 格 · 高 ${h} 格</text>
-<text x="56" y="70" font-size="16" fill="#b1c3cc">建筑起点 XYZ  ${x0}, ${y0}, ${z0}　｜　${summary.count} 格（含地基 ${summary.foundation} 格）</text>
-<text x="712" y="48" font-size="18" text-anchor="end">↑ 北</text>
-<g transform="translate(${left} ${up}) scale(${scale})" shape-rendering="crispEdges">${layers}</g>
-<g font-size="16">
-<text x="56" y="796" fill="#ffcd78">■ 新建（越亮越高）</text>
-<text x="240" y="796" fill="#90bea4">■ 地面</text>
-<text x="340" y="796" fill="#65b8e1">■ 水面</text>
-<text x="440" y="796" fill="#c9a69f">■ 障碍物</text>
-<text x="560" y="796" fill="#b1c3cc">选区 ${width} × ${depth} 格</text>
-</g></svg>`;
 }
 
 export function plan(scan, wish, blueprint) {
@@ -219,5 +166,5 @@ export function plan(scan, wish, blueprint) {
     type: design.type, style: design.style, origin, size: design.size,
     count: changes.length, foundation: changes.length - design.blocks.length,
   };
-  return { changes, summary, svg: preview(terrain, scan.min, changes, summary) };
+  return { changes, summary, svg: renderPlan(scan, changes, summary, terrain) };
 }

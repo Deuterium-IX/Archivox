@@ -19,13 +19,13 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 final class Wishes {
     private static final String CONSOLE = "console";
     private static final long TIMEOUT = Duration.ofMinutes(10).toNanos();
-    private static final String HELP = "/wish <愿望>（前方 32×32） | /wish we <愿望>（木斧选区） | /wish build | undo | cancel | status";
+    private static final String HELP = "/wish <愿望>（前方 32×32） | /wish we <愿望>（木斧选区） | /wish preview | build | undo | cancel | status | pause | resume | abort | progress";
     private final Map<String, Task> tasks = new LinkedHashMap<>();
     private final Map<String, Preview> previews = new HashMap<>();
     private final Map<String, String> status = new HashMap<>();
     boolean enabled;
 
-    private record Preview(JsonObject area, String planId) {}
+    private record Preview(JsonObject area, String planId, GhostPreview ghost, long created) {}
 
     private static final class Task {
         final String job = UUID.randomUUID().toString();
@@ -53,13 +53,13 @@ final class Wishes {
                         .executes(ctx -> submit(ctx.getSource(), "plan", StringArgumentType.getString(ctx, "wish"))))
                 .then(Commands.literal("we").then(Commands.argument("wish", StringArgumentType.greedyString())
                         .executes(ctx -> submit(ctx.getSource(), "we", StringArgumentType.getString(ctx, "wish")))));
-        for (String action : new String[]{"build", "undo", "cancel", "status", "help"}) {
+        for (String action : new String[]{"build", "undo", "cancel", "status", "help", "preview"}) {
             root.then(Commands.literal(action).executes(ctx -> submit(ctx.getSource(), action, "")));
         }
         event.getDispatcher().register(root);
     }
 
-    private static boolean allowed(CommandSourceStack source) {
+    static boolean allowed(CommandSourceStack source) {
         ServerPlayer p = source.getPlayer();
         if (p == null) return source.getEntity() == null && source.hasPermission(4)
                 && source.getTextName().equals("Server");
@@ -70,8 +70,37 @@ final class Wishes {
     void logout(PlayerEvent.PlayerLoggedOutEvent e) {
         String key = e.getEntity().getUUID().toString();
         tasks.remove(key);
-        previews.remove(key);
+        clear(key,null);
         status.remove(key);
+    }
+
+    private void clear(String key, ServerPlayer viewer) {
+        Preview old = previews.remove(key);
+        if (old != null) old.ghost.hide(viewer);
+    }
+
+    void tick(MinecraftServer server) {
+        var it = previews.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            String owner = entry.getKey();
+            Preview preview = entry.getValue();
+            ServerPlayer viewer = owner.equals(CONSOLE) ? null : server.getPlayerList().getPlayer(UUID.fromString(owner));
+            try {
+                if (System.nanoTime()-preview.created >= TIMEOUT || (!owner.equals(CONSOLE)
+                        && (viewer == null || !viewer.isAlive() || !dimension(viewer).equals(preview.area.get("dimension").getAsString())
+                        || (server.getTickCount()%20 == 0 && !allowed(viewer.createCommandSourceStack()))))) {
+                    preview.ghost.hide(viewer);
+                    status.put(owner,"预览已失效，请重新提交愿望。");
+                    it.remove();
+                } else if (viewer != null) preview.ghost.advance(viewer);
+            } catch (RuntimeException ex) {
+                it.remove();
+                status.put(owner,"预览失败，请重新提交愿望。");
+                ArchivoxBridge.LOG.warn("Unable to send preview {}",preview.planId,ex);
+                if (viewer != null) preview.ghost.hide(viewer);
+            }
+        }
     }
 
     private int submit(CommandSourceStack source, String action, String text) {
@@ -81,6 +110,16 @@ final class Wishes {
             ServerPlayer p = source.getPlayer();
             String owner = p == null ? CONSOLE : p.getUUID().toString();
             Task existing = tasks.get(owner);
+            if (action.equals("preview")) {
+                Preview preview = previews.get(owner);
+                if (preview == null) throw new IllegalArgumentException("请先提交愿望并等待方案。");
+                if (p == null) source.sendSystemMessage(Component.literal("[Archivox] "+preview.ghost.summary()));
+                else if (!dimension(p).equals(preview.area.get("dimension").getAsString())) {
+                    throw new IllegalArgumentException("维度已改变，请重新提交愿望。");
+                } else source.sendSystemMessage(Component.literal("[Archivox] " +
+                        (preview.ghost.toggle(p) ? "已显示预览。" : "已隐藏预览。")));
+                return 1;
+            }
             if (action.equals("status") || action.equals("help")) {
                 String message = action.equals("status") ? status.getOrDefault(owner, HELP) : HELP;
                 source.sendSystemMessage(Component.literal("[Archivox] " + message));
@@ -107,7 +146,7 @@ final class Wishes {
                     if (wish.isBlank()) throw new IllegalArgumentException(HELP);
                     Region.parse(source.getServer(), area);
                 }
-                if (action.equals("plan") || action.equals("cancel")) previews.remove(owner);
+                if (action.equals("plan") || action.equals("cancel")) clear(owner,p);
             }
             Task task = new Task(owner, p == null ? CONSOLE : p.getGameProfile().getName(), action, wish, area);
             tasks.put(owner, task);
@@ -198,7 +237,12 @@ final class Wishes {
         if (!req.has("done") || req.get("done").getAsBoolean()) {
             if (t.action.equals("plan") && req.has("planId") && (!req.has("ok") || req.get("ok").getAsBoolean())) {
                 String id = UUID.fromString(req.get("planId").getAsString()).toString();
-                previews.put(t.owner, new Preview(t.payload, id));
+                Region region = Region.parse(server,t.payload);
+                GhostPreview ghost = new GhostPreview(region,req.getAsJsonArray("ghost"));
+                ServerPlayer viewer = t.owner.equals(CONSOLE) ? null : server.getPlayerList().getPlayer(UUID.fromString(t.owner));
+                ghost.start(region.level(),viewer);
+                previews.put(t.owner, new Preview(t.payload,id,ghost,System.nanoTime()));
+                message += " " + ghost.summary() + (viewer == null ? "" : " /wish preview 切换显示。");
             }
             tasks.remove(t.owner);
         }
@@ -223,7 +267,8 @@ final class Wishes {
             for (String field : new String[]{"dimension","min","max"}) {
                 if (!t.payload.get(field).equals(req.get(field))) throw new IllegalArgumentException("Selection changed");
             }
-            previews.remove(t.owner);
+            preview.ghost.verify(req.getAsJsonArray("changes"));
+            clear(t.owner,t.owner.equals(CONSOLE) ? null : server.getPlayerList().getPlayer(UUID.fromString(t.owner)));
         }
         t.consumed = true;
         req.addProperty("wishOwner", t.owner);

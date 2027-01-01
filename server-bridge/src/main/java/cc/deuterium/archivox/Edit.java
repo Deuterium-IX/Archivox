@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -32,6 +33,8 @@ import net.minecraft.world.level.storage.LevelResource;
 /** A write-ahead journal plus compare-and-set checks on both forward and reverse passes. */
 final class Edit {
     private static final int BATCH = 256;
+    private static final long PAUSE_BUDGET = Duration.ofSeconds(60).toNanos();
+    private static final long REQUEST_BUDGET = Duration.ofSeconds(90).toNanos();
     private static final int FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
     private static final Pattern ALLOWED = Pattern.compile("minecraft:(?:"
             + "air|stone|grass_block|dirt|coarse_dirt|cobblestone|mossy_cobblestone|smooth_stone|"
@@ -46,6 +49,14 @@ final class Edit {
 
     private final UUID id;
     private final Region region;
+    private final ProtectedBoxes protectedBoxes;
+    private final String owner;
+    private final int batch;
+    private final long started = System.nanoTime();
+    private long pauseStarted;
+    private long pausedNanos;
+    private boolean paused;
+    private boolean abortRequested;
     private final ServerLevel level;
     private final boolean undo;
     private final boolean validateOnly;
@@ -63,6 +74,9 @@ final class Edit {
     Edit(MinecraftServer server, JsonObject request, String route) throws IOException {
         undo = route.equals("/undo");
         validateOnly = route.equals("/validate");
+        owner = request.has("wishOwner") ? request.get("wishOwner").getAsString() : "console";
+        batch = request.has("blocksPerTick") ? request.get("blocksPerTick").getAsBigDecimal().intValueExact() : BATCH;
+        if (batch < 64 || batch > BATCH) throw new IllegalArgumentException("blocksPerTick must be 64..256");
         id = undo || request.has("id") ? UUID.fromString(request.get("id").getAsString()) : UUID.randomUUID();
         Path directory = server.getWorldPath(LevelResource.ROOT).resolve("archivox-history");
         Files.createDirectories(directory);
@@ -77,9 +91,41 @@ final class Edit {
             throw new IllegalArgumentException("This build belongs to a different player");
         }
         region = Region.parse(server, plan);
+        protectedBoxes = new ProtectedBoxes(region);
         level = region.level();
         rows = plan.getAsJsonArray("changes");
         if (rows.isEmpty() || rows.size() > 32_768) throw new IllegalArgumentException("Expected 1..32768 changes");
+    }
+
+    // Called from command handlers on the server thread. No HTTP round-trip is needed
+    // while the single HTTP worker is waiting for this edit to finish.
+    String control(String actor, String action) {
+        if (validateOnly || !owner.equals(actor)) throw new IllegalArgumentException("没有你正在执行的施工或撤销任务。");
+        long now = System.nanoTime();
+        if (failure != null || abortRequested) return "正在回滚，剩余 " + applied + " 格。";
+        switch (action) {
+            case "pause" -> {
+                if (!paused) {
+                    paused = true;
+                    pauseStarted = now;
+                }
+            }
+            case "resume" -> {
+                if (paused) {
+                    pausedNanos += now - pauseStarted;
+                    paused = false;
+                }
+            }
+            case "abort" -> {
+                abortRequested = true;
+                return "已请求中止，将回滚已修改的 " + applied + " 格。";
+            }
+            case "progress" -> {}
+            default -> throw new IllegalArgumentException("Unknown control");
+        }
+        String state = checked < rows.size() ? "校验 " + checked : (undo ? "撤销 " : "施工 ") + applied;
+        long remaining = Math.max(0, PAUSE_BUDGET - pausedNanos - (paused ? now - pauseStarted : 0));
+        return state + "/" + rows.size() + " 格" + (paused ? "，已暂停，剩余 " + Duration.ofNanos(remaining).toSeconds() + " 秒。" : "。");
     }
 
     Object advance() throws IOException {
@@ -88,18 +134,33 @@ final class Edit {
             if (applied > 0) return null;
             throw new IllegalStateException(failure.getMessage() + "; rollback skipped " + skipped + " cells, id " + id);
         }
+        if (abortRequested) throw new IllegalStateException("Aborted by owner");
+        long now = System.nanoTime();
+        if (pausedNanos + (paused ? now - pauseStarted : 0) >= PAUSE_BUDGET) {
+            throw new IllegalStateException("Pause exceeded 60 seconds");
+        }
+        if (now - started >= REQUEST_BUDGET) throw new IllegalStateException("Edit deadline exceeded");
+        if (!owner.equals("console")) {
+            var player = level.getServer().getPlayerList().getPlayer(UUID.fromString(owner));
+            if (player == null || player.level() != level || !Wishes.allowed(player.createCommandSourceStack())) {
+                throw new IllegalStateException("Owner offline, changed dimension or lost permission");
+            }
+        }
+        if (paused) return null;
         region.checkBorder();
         if (checked < rows.size()) {
             int end = Math.min(checked + 2048, rows.size());
             for (; checked < end; checked++) validate(rows.get(checked).getAsJsonArray());
             if (checked < rows.size()) return null;
             if (validateOnly) return Map.of("valid", true, "count", changes.size());
+            // Preserve the caller's construction order, dismantle in the opposite order.
+            if (undo) java.util.Collections.reverse(changes);
             if (!undo) {
                 Files.writeString(journal, ArchivoxBridge.JSON.toJson(plan), StandardOpenOption.CREATE_NEW);
             }
             ArchivoxBridge.LOG.info("Archivox {} {} starting ({} changes)", undo ? "undo" : "build", id, changes.size());
         }
-        int end = Math.min(applied + BATCH, changes.size());
+        int end = Math.min(applied + batch, changes.size());
         while (applied < end) {
             Change change = changes.get(applied);
             checkCurrent(change.pos(), change.before());
@@ -118,6 +179,7 @@ final class Edit {
         if (row.size() != 5) throw new IllegalArgumentException("Expected [x,y,z,expected,new]");
         BlockPos pos = Region.position(row);
         if (!region.contains(pos)) throw new IllegalArgumentException("Outside selection: " + pos.toShortString());
+        protectedBoxes.check(pos);
         if (!seen.add(pos)) throw new IllegalArgumentException("Duplicate position: " + pos.toShortString());
         BlockState before = palette.computeIfAbsent(row.get(undo ? 4 : 3).getAsString(), this::parse);
         BlockState after = palette.computeIfAbsent(row.get(undo ? 3 : 4).getAsString(), this::parse);
