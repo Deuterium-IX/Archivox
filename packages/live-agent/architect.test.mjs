@@ -29,7 +29,8 @@ test('Wish preview, build, and undo bind distinct command jobs and owner',async 
   const dir=await mkdtemp(join(tmpdir(),'ax-wish-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   let placed=[];
-  const worker=createWorker({dir,generate:async()=>draft,call:async(route,req)=>{
+  const worker=createWorker({dir,generate:async()=>JSON.stringify({candidates:[4,5,6].map(h=>({ops:[["arch","orange_concrete",0,0,0,6,h,0]]}))}),call:async(route,req)=>{
+    if(route==='simulate')return {engine:'mock',trials:req.candidates.map(c=>({verified:true,undone:true,count:c.length}))};
     if(route==='scan')return {blocks:scan.blocks.concat(placed)};
     if(route==='reply'||route==='validate')return {};
     if(route==='build'){
@@ -43,6 +44,8 @@ test('Wish preview, build, and undo bind distinct command jobs and owner',async 
     return {id:req.id};
   }});
   const p=await worker({...box,job:'one',player:'a',action:'plan',wish:'彩虹'});
+  assert.equal(p.trials.length,3);
+  assert.match(await readFile(p.reportPath,'utf8'),/首选/);
   assert.match(await readFile(p.modelView,'utf8'),/<svg/);
   assert.equal(placed.length,0);
   await assert.rejects(worker({job:'x',player:'b',action:'build'}),/请先/);

@@ -24,3 +24,9 @@ Archivox 是独立的 Minecraft 建筑工作台。Minecraft 属于 Mojang 和 Mi
 | Java 原版、Create 与 Copycats+ 兼容性 | 方块状态、标识符及测量生成的颜色仅用于文件互操作；发行包不含原版游戏或模组 JAR 与美术贴图。用户自行导入的贴图、模型与 JAR 归属各自权利人。 |
 
 桌面安装包内的 `licenses/` 目录和 Web 发行包的 `/licenses/Frontend.txt`、`/licenses/Geist-OFL.txt` 同样包含上述声明文件。
+
+## WorldSmith 0.5.1
+
+[WorldSmith v0.5.1](https://github.com/SGSxingchen/WorldSmith/tree/v0.5.1) · Copyright (c) 2026 LanStarD · [MIT](licenses/WorldSmith-MIT.txt)
+
+server-bridge/src/main/java/com/lanstard/worldsmith 下的 SimWorld、SimModels、SimAssetCatalog、JsonInput、BlockSpec、Grid 来自该版本。ArchivoxTrials 为本分支适配器。packages/live-agent/sculpt.mjs 移植部分雕刻算法，simulator.mjs 实现适用于选区的分支和检查。桥接 JAR 内含 META-INF/WorldSmith-MIT.txt。

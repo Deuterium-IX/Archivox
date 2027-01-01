@@ -50,6 +50,7 @@ final class Edit {
     private final UUID id;
     private final Region region;
     private final ProtectedBoxes protectedBoxes;
+    private final TerrainGuard terrain;
     private final String owner;
     private final int batch;
     private final long started = System.nanoTime();
@@ -93,6 +94,7 @@ final class Edit {
         region = Region.parse(server, plan);
         protectedBoxes = new ProtectedBoxes(region);
         level = region.level();
+        terrain = !undo && Wishes.terrainFlag(plan) ? new TerrainGuard(region) : null;
         rows = plan.getAsJsonArray("changes");
         if (rows.isEmpty() || rows.size() > 32_768) throw new IllegalArgumentException("Expected 1..32768 changes");
     }
@@ -149,9 +151,10 @@ final class Edit {
         if (paused) return null;
         region.checkBorder();
         if (checked < rows.size()) {
-            int end = Math.min(checked + 2048, rows.size());
+            int end = Math.min(checked + (terrain == null ? 2048 : 512), rows.size());
             for (; checked < end; checked++) validate(rows.get(checked).getAsJsonArray());
             if (checked < rows.size()) return null;
+            if (terrain != null) terrain.finish();
             if (validateOnly) return Map.of("valid", true, "count", changes.size());
             // Preserve the caller's construction order, dismantle in the opposite order.
             if (undo) java.util.Collections.reverse(changes);
@@ -164,6 +167,8 @@ final class Edit {
         while (applied < end) {
             Change change = changes.get(applied);
             checkCurrent(change.pos(), change.before());
+            if (terrain != null) terrain.beforeWrite(change.pos());
+            if (change.after().isAir()) checkFooting(change.pos());
             applied++;
             if (!level.setBlock(change.pos(), change.after(), FLAGS) || level.getBlockState(change.pos()) != change.after()) {
                 throw new IllegalStateException("Write failed at " + change.pos().toShortString());
@@ -183,11 +188,13 @@ final class Edit {
         if (!seen.add(pos)) throw new IllegalArgumentException("Duplicate position: " + pos.toShortString());
         BlockState before = palette.computeIfAbsent(row.get(undo ? 4 : 3).getAsString(), this::parse);
         BlockState after = palette.computeIfAbsent(row.get(undo ? 3 : 4).getAsString(), this::parse);
-        if (!undo && !before.is(Blocks.AIR)) {
+        if (!undo && terrain == null && !before.is(Blocks.AIR)) {
             throw new IllegalArgumentException("Only placement into air is allowed at " + pos.toShortString());
         }
         if (before == after) throw new IllegalArgumentException("No-op at " + pos.toShortString());
         checkCurrent(pos, before);
+        if (terrain != null) terrain.accept(pos,before,after);
+        if (after.isAir()) checkFooting(pos);
         changes.add(new Change(pos, before, after));
     }
 
@@ -218,6 +225,13 @@ final class Edit {
         }
     }
 
+    private void checkFooting(BlockPos pos) {
+        if (!level.getEntitiesOfClass(LivingEntity.class, new AABB(pos.above()),
+                entity -> entity.isAlive() && !entity.isSpectator()).isEmpty()) {
+            throw new IllegalStateException("Living entity above excavation at " + pos.toShortString());
+        }
+    }
+
     boolean beginRollback(Exception ex) {
         if (failure != null || applied == 0) return false;
         failure = ex;
@@ -234,6 +248,7 @@ final class Edit {
             Change change = changes.get(--applied);
             try {
                 checkCurrent(change.pos(), change.after());
+                if (change.before().isAir()) checkFooting(change.pos());
                 if (!level.setBlock(change.pos(), change.before(), FLAGS)) {
                     skipped++;
                     ArchivoxBridge.LOG.warn("Rollback {} skipped {}", id, change.pos().toShortString());

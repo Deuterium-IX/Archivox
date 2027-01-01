@@ -24,7 +24,7 @@ import net.minecraft.world.level.block.Blocks;
 /** Packet-only block displays. No entity is added to a level or saved to disk. */
 final class GhostPreview {
     private static final int LIMIT = 512;
-    private record Cell(BlockPos pos, String state) {}
+    private record Cell(BlockPos pos, String expected, String state) {}
     private record Box(BlockPos min, int width, int height, int depth, Block glass) {}
 
     private final List<Cell> cells = new ArrayList<>();
@@ -33,20 +33,21 @@ final class GhostPreview {
     private int spawned;
     private boolean visible;
 
-    GhostPreview(Region region, JsonArray rows) {
+    GhostPreview(Region region, JsonArray rows, boolean terrain) {
         if (rows == null || rows.isEmpty() || rows.size() > 32768) {
             throw new IllegalArgumentException("Expected 1..32768 preview blocks");
         }
         Map<BlockPos,Block> todo = new HashMap<>();
         for (var item : rows) {
             JsonArray row = item.getAsJsonArray();
-            if (row.size() != 4) throw new IllegalArgumentException("Expected [x,y,z,state]");
+            if (row.size() != (terrain ? 5 : 4)) throw new IllegalArgumentException("Invalid preview row length");
             BlockPos pos = Region.position(row);
-            String state = row.get(3).getAsString();
-            if (!region.contains(pos) || state.length() > 128 || todo.put(pos, tint(state)) != null) {
+            String expected = terrain ? row.get(3).getAsString() : "minecraft:air";
+            String state = row.get(terrain ? 4 : 3).getAsString();
+            if (!region.contains(pos) || state.length() > 128 || expected.length() > 128 || todo.put(pos, tint(state)) != null) {
                 throw new IllegalArgumentException("Invalid, duplicate or out-of-bounds preview block");
             }
-            cells.add(new Cell(pos,state));
+            cells.add(new Cell(pos,expected,state));
         }
         // Lowest Y, then Z and X: merge equal tints into positive-axis rectangular prisms.
         for (var start : todo.keySet().stream().sorted().toList()) {
@@ -71,6 +72,7 @@ final class GhostPreview {
     }
 
     private static Block tint(String state) {
+        if (state.equals("minecraft:air")) return Blocks.RED_STAINED_GLASS;
         if (state.contains("lantern") || state.contains("glowstone") || state.contains("gold")) return Blocks.YELLOW_STAINED_GLASS;
         if (state.contains("glass")) return Blocks.LIME_STAINED_GLASS;
         if (state.contains("wood") || state.contains("planks") || state.contains("log")
@@ -83,7 +85,8 @@ final class GhostPreview {
         for (int i=0; i<cells.size(); i++) {
             JsonArray row = changes.get(i).getAsJsonArray();
             Cell cell = cells.get(i);
-            if (row.size()!=5 || !cell.pos.equals(Region.position(row)) || !cell.state.equals(row.get(4).getAsString())) {
+            if (row.size()!=5 || !cell.pos.equals(Region.position(row)) || !cell.expected.equals(row.get(3).getAsString())
+                    || !cell.state.equals(row.get(4).getAsString())) {
                 throw new IllegalArgumentException("Build differs from preview at index " + i);
             }
         }
@@ -102,11 +105,13 @@ final class GhostPreview {
             CompoundTag tag = new CompoundTag();
             tag.put("block_state", NbtUtils.writeBlockState(box.glass.defaultBlockState()));
             tag.putFloat("view_range", 2.0f);
+            // Removal markers must protrude just outside the still-solid terrain.
+            float padding = box.glass == Blocks.RED_STAINED_GLASS ? 0.016f : -0.012f;
             ListTag matrix = new ListTag();
             for (int i=0; i<16; i++) matrix.add(FloatTag.valueOf(switch (i) {
-                case 0 -> box.width - 0.012f;
-                case 5 -> box.height - 0.012f;
-                case 10 -> box.depth - 0.012f;
+                case 0 -> box.width + padding;
+                case 5 -> box.height + padding;
+                case 10 -> box.depth + padding;
                 case 15 -> 1f;
                 default -> 0f;
             }));
@@ -119,7 +124,8 @@ final class GhostPreview {
         Marker marker = new Marker(level,box);
         int id = marker.getId();
         BlockPos p = box.min;
-        var spawn = new ClientboundAddEntityPacket(id,marker.getUUID(),p.getX()+0.006,p.getY()+0.006,p.getZ()+0.006,
+        double inset = box.glass == Blocks.RED_STAINED_GLASS ? -0.008 : 0.006;
+        var spawn = new ClientboundAddEntityPacket(id,marker.getUUID(),p.getX()+inset,p.getY()+inset,p.getZ()+inset,
                 0,0,EntityType.BLOCK_DISPLAY,0,net.minecraft.world.phys.Vec3.ZERO,0);
         var data = marker.getEntityData().getNonDefaultValues();
         if (data == null || data.stream().noneMatch(v -> box.glass.defaultBlockState().equals(v.value()))) {

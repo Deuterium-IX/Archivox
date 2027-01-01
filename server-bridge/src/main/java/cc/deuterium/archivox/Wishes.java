@@ -2,6 +2,7 @@ package cc.deuterium.archivox;
 
 import com.google.gson.JsonObject;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -19,7 +20,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 final class Wishes {
     private static final String CONSOLE = "console";
     private static final long TIMEOUT = Duration.ofMinutes(10).toNanos();
-    private static final String HELP = "/wish <愿望>（前方 32×32） | /wish we <愿望>（木斧选区） | /wish preview | build | undo | cancel | status | pause | resume | abort | progress";
+    private static final String HELP = "/wish [terrain] [auto] [we] <愿望>。terrain 授权地形挖填，auto 自动施工，we 木斧选区。/wish preview | build | undo | cancel | status | pause | resume | abort | progress";
     private final Map<String, Task> tasks = new LinkedHashMap<>();
     private final Map<String, Preview> previews = new HashMap<>();
     private final Map<String, String> status = new HashMap<>();
@@ -46,13 +47,29 @@ final class Wishes {
         }
     }
 
+    // Only explicit command literals grant excavation or automatic submission.
+    private void planning(LiteralArgumentBuilder<CommandSourceStack> root, boolean terrain, boolean auto, boolean we) {
+        root.then(Commands.argument("wish", StringArgumentType.greedyString())
+                .executes(ctx -> submit(ctx.getSource(), "plan", StringArgumentType.getString(ctx, "wish"), terrain, auto, we)));
+        if (!we) {
+            var selection = Commands.literal("we");
+            planning(selection,terrain,auto,true);
+            root.then(selection);
+        }
+        if (!auto && !we) {
+            var automatic = Commands.literal("auto");
+            planning(automatic,terrain,true,false);
+            root.then(automatic);
+        }
+    }
+
     void register(RegisterCommandsEvent event) {
         var root = Commands.literal("wish").requires(Wishes::allowed)
-                .executes(ctx -> submit(ctx.getSource(), "help", ""))
-                .then(Commands.argument("wish", StringArgumentType.greedyString())
-                        .executes(ctx -> submit(ctx.getSource(), "plan", StringArgumentType.getString(ctx, "wish"))))
-                .then(Commands.literal("we").then(Commands.argument("wish", StringArgumentType.greedyString())
-                        .executes(ctx -> submit(ctx.getSource(), "we", StringArgumentType.getString(ctx, "wish")))));
+                .executes(ctx -> submit(ctx.getSource(), "help", ""));
+        planning(root,false,false,false);
+        var sculpt = Commands.literal("terrain");
+        planning(sculpt,true,false,false);
+        root.then(sculpt);
         for (String action : new String[]{"build", "undo", "cancel", "status", "help", "preview"}) {
             root.then(Commands.literal(action).executes(ctx -> submit(ctx.getSource(), action, "")));
         }
@@ -104,6 +121,10 @@ final class Wishes {
     }
 
     private int submit(CommandSourceStack source, String action, String text) {
+        return submit(source,action,text,false,false,false);
+    }
+
+    private int submit(CommandSourceStack source, String action, String text, boolean terrain, boolean auto, boolean we) {
         try {
             if (!enabled) throw new IllegalArgumentException("桥接未启用，请检查服务端 ARCHIVOX_TOKEN 和端口。");
             expire();
@@ -140,17 +161,19 @@ final class Wishes {
                     throw new IllegalArgumentException("请回到生成方案时的维度。");
                 }
             } else {
-                area = area(source, action.equals("we"));
-                if (action.equals("we")) action = "plan";
+                area = area(source,we,terrain);
                 if (action.equals("plan")) {
                     if (wish.isBlank()) throw new IllegalArgumentException(HELP);
+                    area.addProperty("terrain",terrain);
+                    area.addProperty("auto",auto);
                     Region.parse(source.getServer(), area);
                 }
                 if (action.equals("plan") || action.equals("cancel")) clear(owner,p);
             }
             Task task = new Task(owner, p == null ? CONSOLE : p.getGameProfile().getName(), action, wish, area);
             tasks.put(owner, task);
-            String notice = action.equals("plan") ? "已提交规划 " + area : "已提交 " + action;
+            String notice = action.equals("plan") ? "已提交规划 " + (terrain ? "允许地形挖填 " : "")
+                    + (auto ? "将自动施工 " : "等待确认 ") + area : "已提交 " + action;
             status.put(owner, notice);
             source.sendSystemMessage(Component.literal("[Archivox] " + notice));
             return 1;
@@ -164,11 +187,11 @@ final class Wishes {
         return p.level().dimension().location().toString();
     }
 
-    private static JsonObject area(CommandSourceStack source, boolean selected) {
+    private static JsonObject area(CommandSourceStack source, boolean selected, boolean terrain) {
         ServerPlayer p = source.getPlayer();
         if (p == null) {
             if (selected) throw new IllegalArgumentException("WorldEdit 选区需要在线玩家。");
-            return box("minecraft:overworld", new int[]{0,-61,0}, new int[]{31,-25,31});
+            return box("minecraft:overworld", new int[]{0,terrain ? -64 : -61,0}, new int[]{31,-25,31});
         }
         if (selected) {
             JsonObject input = new JsonObject();
@@ -235,16 +258,25 @@ final class Wishes {
         String message = req.get("message").getAsString().replaceAll("[\\p{Cntrl}§]", " ").strip();
         if (message.length()>2048) message = message.substring(0,2048);
         if (!req.has("done") || req.get("done").getAsBoolean()) {
+            Task next = null;
             if (t.action.equals("plan") && req.has("planId") && (!req.has("ok") || req.get("ok").getAsBoolean())) {
                 String id = UUID.fromString(req.get("planId").getAsString()).toString();
                 Region region = Region.parse(server,t.payload);
-                GhostPreview ghost = new GhostPreview(region,req.getAsJsonArray("ghost"));
+                boolean terrain = terrainFlag(t.payload);
+                if (terrain != terrainFlag(req)) throw new IllegalArgumentException("Terrain preview authorization mismatch");
+                GhostPreview ghost = new GhostPreview(region,req.getAsJsonArray("ghost"),terrain);
                 ServerPlayer viewer = t.owner.equals(CONSOLE) ? null : server.getPlayerList().getPlayer(UUID.fromString(t.owner));
                 ghost.start(region.level(),viewer);
                 previews.put(t.owner, new Preview(t.payload,id,ghost,System.nanoTime()));
-                message += " " + ghost.summary() + (viewer == null ? "" : " /wish preview 切换显示。");
+                if (t.payload.get("auto").getAsBoolean()) {
+                    next = new Task(t.owner,t.payload.get("name").getAsString(),"build","",t.payload);
+                    message += " 已按本次授权提交自动施工。";
+                } else {
+                    message += " " + ghost.summary() + (viewer == null ? "" : " /wish preview 切换显示。");
+                }
             }
             tasks.remove(t.owner);
+            if (next != null) tasks.put(t.owner,next);
         }
         status.put(t.owner,message);
         if (t.owner.equals(CONSOLE)) ArchivoxBridge.LOG.info("[Archivox] {}",message);
@@ -252,11 +284,20 @@ final class Wishes {
         return Map.of("ok",true);
     }
 
+    static boolean terrainFlag(JsonObject req) {
+        if (!req.has("terrain")) return false;
+        if (!req.get("terrain").isJsonPrimitive() || !req.getAsJsonPrimitive("terrain").isBoolean()) {
+            throw new IllegalArgumentException("terrain must be a boolean");
+        }
+        return req.get("terrain").getAsBoolean();
+    }
+
     void authorize(MinecraftServer server, JsonObject req, String path) {
         // The existing local admin API has no chat identity. Never accept a caller-supplied owner.
         req.remove("wishOwner");
         if (!req.has("job")) return;
         Task t = current(server,req);
+        if (terrainFlag(t.payload) != terrainFlag(req)) throw new IllegalArgumentException("Terrain authorization mismatch");
         if (path.equals("/validate")) return;
         if (t.consumed || !path.equals("/" + t.action)) throw new IllegalArgumentException("Unexpected wish operation");
         if (path.equals("/build")) {

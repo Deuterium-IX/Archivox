@@ -12,7 +12,8 @@ import { createWorker,serve } from './wishes.mjs';
 
 const cwd=resolve(process.argv[2]||'../dx-server');
 const urban=process.argv.includes('--urban');
-const smoke=urban||process.argv.includes('--smoke');
+const trials=process.argv.includes("--trials");
+const smoke=trials||urban||process.argv.includes('--smoke');
 const props=await readFile(join(cwd,'server.properties'),'utf8');
 assert(/^server-ip=127\.0\.0\.1\r?$/m.test(props) && /^level-type=minecraft\\?:flat\r?$/m.test(props),'Requires loopback superflat test server');
 process.env.ARCHIVOX_TOKEN=randomBytes(32).toString('hex');
@@ -21,7 +22,7 @@ const java=process.env.JAVA_HOME?join(process.env.JAVA_HOME,'bin/java.exe'):'jav
 const args=['-Xms2G','-Xmx8G','-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-Duser.language=en','-Djava.awt.headless=true'];
 if(smoke)args.push('-Djdk.net.hosts.file=local.hosts');
 args.push('@libraries/net/neoforged/neoforge/21.1.248/win_args.txt','nogui');
-if(urban)args.push('--world','ax-urban-'+Date.now());
+if(smoke)args.push('--world',(trials?'ax-trials-':'ax-smoke-')+Date.now());
 const env=Object.fromEntries(['SystemRoot','Path','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','ARCHIVOX_PORT','ARCHIVOX_TOKEN'].map(k=>[k,process.env[k]]));
 const server=spawn(java,args,{cwd,env,stdio:['pipe','inherit','inherit']});
 const end=once(server,'exit');
@@ -36,19 +37,39 @@ async function check(){
   assert.equal(before.blocks.length,1024,'Use an empty, isolated flat plot');
   const worker=createWorker();
   async function command(line,action){
-    send('wish '+line);
+    if(line)send('wish '+line);
     for(let i=0;i<80;i++){
       await wait(250);
       const task=await request('poll',{});
       if(!task.job)continue;
       assert.equal(task.player,'console');
       assert.equal(task.action,action);
-      if(action==='plan')assert.equal(task.wish,line);
+      if(action==='plan')assert.equal(task.wish,line.replace(/^terrain auto /,''));
       const result=await worker(task);
       console.log('WISH_RESULT',JSON.stringify(result));
       return result;
     }
     throw Error('Command did not dispatch: '+action);
+  }
+  if(trials){
+    send('fill 0 -61 0 31 -58 31 minecraft:dirt');
+    send('fill 0 -57 0 31 -57 31 minecraft:grass_block');
+    await wait(1200);
+    const full={...box,min:[0,-64,0]};
+    const baseline=(await request('scan',full)).blocks;
+    const p=await command('terrain auto 在选区中心削低两格做圆形下沉花园，半径约11格，中心留平地。建一座有屋顶和窗的中式茶室，宽深7到9格。三案均用 lower 和 ops，初稿四壁封闭让模拟器自动开北门。','plan');
+    assert(p.land.cut>0 && p.type!=='sculpt');
+    assert(p.trials.length>=2 && p.trials.every(t=>t.native.verified&&t.native.undone&&t.score<=p.score));
+    assert.deepEqual((await request('scan',full)).blocks,baseline);
+    const built=await command(null,'build');
+    try {
+      assert.equal(built.id,p.id);
+      assert.equal(built.count,p.count);
+      assert(built.verified);
+    } finally {assert.equal((await command('undo','undo')).count,p.count)}
+    assert.deepEqual((await request('scan',full)).blocks,baseline);
+    console.log('PASS: trials, unchanged baseline, auto construction, full readback, undo');
+    return;
   }
   if(urban){
     const verify=async (wish,type)=>{
@@ -71,6 +92,7 @@ async function check(){
     console.log('PASS: district, street stamps, river crossing, preview, readback and undo');
     return;
   }
+  const preview=await command('建一座中世纪城堡','plan');
   assert.deepEqual((await request('scan',box)).blocks,before.blocks);
   const built=await command('build','build');
   try {

@@ -17,7 +17,7 @@ $argsFile = Join-Path $build 'compile.args'
 $sources = Get-ChildItem "$PSScriptRoot/src/main/java" -Filter '*.java' -Recurse
 & "$env:JAVA_HOME/bin/javac.exe" "@$argsFile" -d $classes $sources.FullName
 if ($LASTEXITCODE) { throw 'javac failed' }
-$jar = Join-Path $dest 'archivox-bridge-0.3.0.jar'
+$jar = Join-Path $dest 'archivox-bridge-0.4.0.jar'
 & "$env:JAVA_HOME/bin/jar.exe" cf $jar -C $classes . -C "$PSScriptRoot/src/main/resources" .
 if ($LASTEXITCODE) { throw 'jar failed' }
 Get-FileHash $jar

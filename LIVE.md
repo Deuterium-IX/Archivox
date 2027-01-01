@@ -1,6 +1,8 @@
+> [0.4.0 多方案试建、自动返修与地形雕刻](TRIALS.md) · terrain 可授权挖填，auto 可授权自动施工。
+
 # Archivox Live · 在现有服务器选区建造
 
-Deuterium-IX 分支，实验版 0.3.0。基于 Archivox 2.1.1，新增独立的本地 MCP 服务和专用服 Mod。复用上游 Sponge 蓝图编解码器。原桌面端仍以 Java 1.20.1 为目标，在线桥接针对 **Java 1.21.1 / NeoForge 21.1.248**。
+Deuterium-IX 分支，实验版 0.4.0。基于 Archivox 2.1.1，新增独立的本地 MCP 服务和专用服 Mod。复用上游 Sponge 蓝图编解码器。原桌面端仍以 Java 1.20.1 为目标，在线桥接针对 **Java 1.21.1 / NeoForge 21.1.248**。
 
 ## 先在测试服试建
 
@@ -14,7 +16,7 @@ pnpm test:live
 ./server-bridge/build-local.ps1 -Server ../ax-server
 ```
 
-将 server-bridge/build/libs/archivox-bridge-0.3.0.jar 放到**服务端** mods 目录。可选安装 WorldEdit 7.3.8 以读取玩家长方体选区。写入使用 NeoForge 服务端原生接口，WorldEdit 的 //undo 和领地插件不负责这些写入。
+将 server-bridge/build/libs/archivox-bridge-0.4.0.jar 放到**服务端** mods 目录。可选安装 WorldEdit 7.3.8 以读取玩家长方体选区。写入使用 NeoForge 服务端原生接口，WorldEdit 的 //undo 和领地插件不负责这些写入。
 
 首次创建独立测试服时请自行阅读并接受 Minecraft EULA。在生成世界前将 server.properties 设为：
 
@@ -73,7 +75,7 @@ tool_timeout_sec = 150
 ## 写入边界与恢复
 
 - 扫描已加载区块，最多 128 个区块和 1,048,576 格。选区要包括地面和足够净空。只分析选区内每列的最高方块。天然材料铺成的玩家地板可能被当作地面。干地地基允许总高差 12 格，相邻列高差最多 4 格。
-- 每次最多 32,768 格，单 tick 最多写入 256 格。只往空气中放置允许的原版静态方块，检查生物占位、世界边界及方块冲突。工具不会清树、拆建筑、修改机器或消耗背包材料。多 tick 扫描和施工不具备事务隔离。
+- 每次最多 32,768 格，单 tick 最多写入 256 格。默认只往空气中放置允许的原版静态方块，检查生物占位、世界边界及方块冲突。工具不会清树、拆建筑、修改机器或消耗背包材料。多 tick 扫描和施工不具备事务隔离。
 - 安全边界是持有令牌的管理员。令牌可访问任何符合限制的已加载选区，木斧选区用于提供坐标，并非权限围栏。可在服务器目录配置 config/archivox-protected.json 禁写区，详见 [区域施工](TOWN.md)。若只允许某个地块，仍需服务端白名单。不要向不受信任的 Agent 或玩家开放。
 - 每个 MCP 进程最多保留 4 份计划，15 分钟有效。执行前重扫，发现变化要求重做。计划只提交一次。预览文件保留在磁盘。
 - 每次写入前记录 world/archivox-history 下的 JSON。断线或超时时服务器可能继续施工，先按计划 ID 查日志并回读，勿盲目重试。中断时尽量回滚，已卸载或被改过的格子会跳过并记录坐标。检查 .interrupted.json 并由管理员处理残留。突然断电、物理更新和自然变化不能保证自动恢复。撤销不会恢复实体或游戏刻变化。

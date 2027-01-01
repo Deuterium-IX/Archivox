@@ -118,6 +118,14 @@ public final class ArchivoxBridge {
                 respond(exchange, 400, Map.of("error", "Expected JSON object"));
                 return;
             }
+            if ("/simulate".equals(exchange.getRequestURI().getPath())) {
+                try {
+                    respond(exchange, 200, com.lanstard.worldsmith.sim.ArchivoxTrials.run(request));
+                } catch (RuntimeException ex) {
+                    respond(exchange, 409, Map.of("error","Simulation failed: " + ex.getMessage()));
+                }
+                return;
+            }
             Job job = new Job(exchange.getRequestURI().getPath(), request);
             active = job;
             if (stopping) return;

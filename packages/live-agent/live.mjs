@@ -1,3 +1,5 @@
+import {sameSite} from './trials.mjs';
+import {SimWorld} from './simulator.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { resolve, basename, join } from 'node:path';
@@ -47,7 +49,7 @@ export const catalog = tools.map(([name,description,properties,required=[]]) =>
 
 export function createAgent(call=request, dir=resolve(process.env.ARCHIVOX_HOME || '.archivox-live')) {
   const plans = new Map();
-  return async (name, args={},onPreview) => {
+  return async (name, args={},onPreview,competition) => {
     if (name === 'get_player_position') return call('player',{player:args.player});
     if (name === 'get_selection') return call('selection',{player:args.player});
     if (name === 'undo_build') return call('undo',{id:args.id,job:args.job});
@@ -56,16 +58,17 @@ export function createAgent(call=request, dir=resolve(process.env.ARCHIVOX_HOME 
       if (!p || Date.now() > p.expiry) throw Error('Unknown or expired plan. Generate a new preview.');
       const fresh = await call('scan',p.box);
       if (JSON.stringify([fresh.blocks,fresh.protectedBoxes]) !== p.snapshot) throw Error('Region changed. Replan before building.');
-      if (name === 'validate_build') return call('validate',{...p.box,changes:p.changes});
+      if (name === 'validate_build') return call('validate',{...p.box,terrain:p.terrain,changes:p.changes});
       if (!plans.delete(args.id)) throw Error('Plan already submitted');
       let receipt;
       try {
-        receipt = await call('build',{...p.box, id:args.id, job:args.job, changes:p.changes});
+        receipt = await call('build',{...p.box,terrain:p.terrain, id:args.id, job:args.job, changes:p.changes});
       } catch(e) {
         throw Error(e.message + ' | Check server log and journal for ' + args.id + ' before retrying.');
       }
       try {
         const after = await call('scan',p.box);
+        if(p.expected)return {...receipt,...p.expected.verify(after.blocks)};
         const actual = new Map(after.blocks.map(([x,y,z,s]) => [[x,y,z].join(),s]));
         const failed = p.changes.filter(([x,y,z,,s]) => {
           const state = actual.get([x,y,z].join()) || 'minecraft:air';
@@ -89,8 +92,9 @@ export function createAgent(call=request, dir=resolve(process.env.ARCHIVOX_HOME 
     if ([args.schematic,args.blocks,args.bridge,args.district,args.brush].filter(Boolean).length>1) throw Error('Choose one blueprint source');
     const blueprint = args.schematic ? await loadBlueprint(join(dir,'inbox'),args.schematic)
       : args.blocks ? {blocks:args.blocks} : undefined;
-    const {summary,svg,changes} = args.bridge ? planBridge(scan,args.bridge) :
-      args.district ? planDistrict(scan,args.district) : args.brush ? planBrush(scan,args.brush) : plan(scan,args.wish,blueprint);
+    if(competition&&!sameSite(scan,competition))throw Error("试建期间选区变化，请重新许愿");
+    const {summary,svg,changes} = competition?.best ?? (args.bridge ? planBridge(scan,args.bridge) :
+      args.district ? planDistrict(scan,args.district) : args.brush ? planBrush(scan,args.brush) : plan(scan,args.wish,blueprint));
     const id = randomUUID();
     const preview = join(dir,id+'.svg');
     await mkdir(join(dir,'inbox'),{recursive:true});
@@ -100,13 +104,14 @@ export function createAgent(call=request, dir=resolve(process.env.ARCHIVOX_HOME 
     const [x0,y0,z0] = [0,1,2].map(i=>Math.min(...changes.map(c=>c[i])));
     const [width,height,length] = [x0,y0,z0].map((v,i)=>Math.max(...changes.map(c=>c[i]))-v+1);
     const size = {width,height,length};
-    const schematicPath = join(dir,id+'.schem');
-    await writeFile(schematicPath,await encodeSchematic(createSchematic(size,3955),
-      changes.map(([x,y,z,,state])=>({x:x-x0,y:y-y0,z:z-z0,state}))));
+    const solid=changes.filter(c=>c[4]!=='minecraft:air');
+    const schematicPath = solid.length?join(dir,id+'.schem'):undefined;
+    if(schematicPath)await writeFile(schematicPath,await encodeSchematic(createSchematic(size,3955),
+      solid.map(([x,y,z,,state])=>({x:x-x0,y:y-y0,z:z-z0,state}))));
     const materials = Object.create(null);
-    for (const [,,, ,state] of changes) materials[state] = (materials[state] || 0) + 1;
+    for (const [,,, ,state] of solid) materials[state] = (materials[state] || 0) + 1;
     if (plans.size >= 4) plans.delete(plans.keys().next().value);
-    plans.set(id,{box,changes,snapshot:JSON.stringify([scan.blocks,scan.protectedBoxes]),expiry:Date.now()+900000});
+    plans.set(id,{box,changes,terrain:competition?.terrain===true,expected:competition?new SimWorld(scan).apply(changes):undefined,snapshot:JSON.stringify([scan.blocks,scan.protectedBoxes]),expiry:Date.now()+900000});
     onPreview?.(changes.map(([x,y,z,,s])=>[x,y,z,s]),scan);
     return {id,preview,schematicPath,...summary,materials,region:box};
   };

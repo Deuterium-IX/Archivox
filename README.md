@@ -1,6 +1,8 @@
+> [0.4.0 多方案试建、自动返修与地形雕刻](TRIALS.md) · terrain 可授权挖填，auto 可授权自动施工。
+
 > [0.3.0 区域施工实测](TOWN.md) · 半透明预览、跨河桥梁、建筑群路网、结构笔刷与保护区。
 
-> **Deuterium-IX 分支** · [0.3.0 游戏内 /wish 自由设计与实测预览](WISH.md) · [在已有地图上使用 Archivox Live](LIVE.md) 支持 NeoForge 1.21.1 专用服选区扫描、Agent 规划、预览、施工与撤销。下方上游发行包未包含此扩展。
+> **Deuterium-IX 分支** · [0.4.0 游戏内 /wish 自由设计与实测预览](WISH.md) · [在已有地图上使用 Archivox Live](LIVE.md) 支持 NeoForge 1.21.1 专用服选区扫描、Agent 规划、预览、施工与撤销。下方上游发行包未包含此扩展。
 
 <div align="center">
 
