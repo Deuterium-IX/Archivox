@@ -189,7 +189,7 @@ final class Edit {
         if (rows.isEmpty() || rows.size() > Region.MAX_CHANGES) throw new IllegalArgumentException("Expected 1.." + Region.MAX_CHANGES + " changes");
         String mode = request.has("animation") ? request.get("animation").getAsString()
                 : snapshot == null ? "fast" : "dynamic";
-        animation = new ConstructionAnimation(level, mode, rows.size(), batch);
+        animation = new ConstructionAnimation(level, id, mode, rows.size(), batch);
         if (!undo && !validateOnly) plan.addProperty("animation", animation.mode());
     }
 
@@ -222,7 +222,7 @@ final class Edit {
         }
         String state = checked < rows.size() ? "校验 " + checked : (undo ? "撤销 " : "施工 ") + applied;
         long remaining = Math.max(0, PAUSE_BUDGET - pausedNanos - (paused ? now - pauseStarted : 0));
-        return state + "/" + rows.size() + " 格" + (paused ? "，已暂停，剩余 " + Duration.ofNanos(remaining).toSeconds() + " 秒。" : "。");
+        return state + "/" + rows.size() + " 格" + (paused ? "，已暂停，剩余 " + Duration.ofNanos(remaining).toSeconds() + " 秒。" : animation.status() + "。");
     }
 
     Object advance() throws IOException {
@@ -236,7 +236,7 @@ final class Edit {
         if (pausedNanos + (paused ? now - pauseStarted : 0) >= PAUSE_BUDGET) {
             throw new IllegalStateException("Pause exceeded 60 seconds");
         }
-        if (now - started >= REQUEST_BUDGET) throw new IllegalStateException("Edit deadline exceeded");
+        if (now - started >= REQUEST_BUDGET) throw new IllegalStateException("Edit deadline exceeded" + animation.status());
         if (!owner.equals("console")) {
             var player = level.getServer().getPlayerList().getPlayer(UUID.fromString(owner));
             if (player == null || player.level() != level || !Wishes.allowed(player.createCommandSourceStack())) {
@@ -278,11 +278,11 @@ final class Edit {
             if (!write(change.pos(), change.after(), change.before(), true)) {
                 throw new IllegalStateException("Write failed at " + change.pos().toShortString());
             }
-            animation.committed(change, undo, applied - 1);
         }
-        if (applied < changes.size() || !animation.finished()) return null;
+        animation.committed(changes, undo, applied);
+        if (applied < changes.size()) return null;
         if (undo) Files.move(journal, journal.resolveSibling(id + ".undone.json"));
-        ArchivoxBridge.LOG.info("Archivox {} completed", id);
+        ArchivoxBridge.LOG.info("Archivox {} completed {}", id, animation.stats());
         return Map.of("id", id.toString(), "count", applied);
     }
 

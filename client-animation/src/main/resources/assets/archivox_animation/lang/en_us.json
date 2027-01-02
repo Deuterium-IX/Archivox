@@ -1,0 +1,7 @@
+{
+  "key.archivox_animation.toggle": "Toggle Archivox construction effects",
+  "archivox_animation.status.on": "Local construction effects are on",
+  "archivox_animation.status.off": "Local construction effects are off",
+  "archivox_animation.on": "Local construction effects enabled",
+  "archivox_animation.off": "Local construction effects disabled"
+}

@@ -14,7 +14,7 @@ $dest = Join-Path $build 'libs'
 New-Item -ItemType Directory -Force -Path $classes,$dest | Out-Null
 $argsFile = Join-Path $build 'compile.args'
 [IO.File]::WriteAllText($argsFile, '-proc:none -encoding UTF-8 -classpath "' + $cp + '"')
-$sources = Get-ChildItem "$PSScriptRoot/src/main/java" -Filter '*.java' -Recurse
+$sources = Get-ChildItem "$PSScriptRoot/src/main/java","$PSScriptRoot/../animation-protocol/src/main/java" -Filter '*.java' -Recurse
 & "$env:JAVA_HOME/bin/javac.exe" "@$argsFile" -d $classes $sources.FullName
 if ($LASTEXITCODE) { throw 'javac failed' }
 $jar = Join-Path $dest 'archivox-bridge-0.4.0.jar'

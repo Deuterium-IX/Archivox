@@ -113,6 +113,11 @@ public final class CameraMod {
                 return;
             }
             // Fixed fixtures only, enabled solely in the isolated local camera profile.
+            if (action.equals("fx-on") || action.equals("fx-off") || action.equals("fx-status")) {
+                mc.getConnection().sendCommand("axanim " + action.substring(3));
+                reply(null);
+                return;
+            }
             if (action.equals("map-pair") || action.equals("map-wand")) {
                 mc.getConnection().sendCommand(action.equals("map-pair") ? "axmap pair" : "axmap wand");
                 reply(null);

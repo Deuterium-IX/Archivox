@@ -6,6 +6,7 @@
 
 ```powershell
 ./client-camera/build-local.ps1 -Client '../Deuterium IX/.minecraft'
+./client-animation/build-local.ps1 -Client '../Deuterium IX/.minecraft'
 ```
 
 把 `client-camera/build/libs/archivox-camera-0.5.0.jar` 放进测试客户端的 mods 目录。编译时仅引用本机库，JAR 不包含整合包或游戏资产。

@@ -89,6 +89,11 @@ if (!(Test-Path -LiteralPath "$PSScriptRoot/build/libs/$camera")) {
     throw 'Build the camera mod with client-camera/build-local.ps1 first.'
 }
 Copy-Item -LiteralPath "$PSScriptRoot/build/libs/$camera" -Destination "$client/mods/$camera" -Force
+$animation = "$PSScriptRoot/../client-animation/build/libs/archivox-animation-0.1.0.jar"
+if (!(Test-Path -LiteralPath $animation)) {
+    throw 'Build the required animation mod with client-animation/build-local.ps1 first.'
+}
+Copy-Item -LiteralPath $animation -Destination "$client/mods/" -Force
 # Never replay an acknowledged stop after a restart. A newly queued request is retained.
 $request = "$client/archivox-camera/request.json"
 $response = "$client/archivox-camera/response.json"

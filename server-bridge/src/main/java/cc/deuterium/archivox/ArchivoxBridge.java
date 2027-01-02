@@ -41,7 +41,8 @@ public final class ArchivoxBridge {
     private final SnapshotUpdates updates = new SnapshotUpdates();
     private final MapAccess maps = new MapAccess();
 
-    public ArchivoxBridge() {
+    public ArchivoxBridge(net.neoforged.bus.api.IEventBus modBus) {
+        modBus.addListener(cc.deuterium.archivox.fx.ConstructionBatch::requireOnServer);
         NeoForge.EVENT_BUS.addListener(wishes::register);
         NeoForge.EVENT_BUS.addListener(this::registerControl);
         NeoForge.EVENT_BUS.addListener(wishes::logout);

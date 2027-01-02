@@ -1,46 +1,41 @@
 package cc.deuterium.archivox;
 
+import cc.deuterium.archivox.fx.ConstructionBatch;
+import cc.deuterium.archivox.fx.ConstructionBatch.Entry;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.BlockParticleOption;
-import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtUtils;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.entity.Display;
-import net.minecraft.world.entity.EntityType;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
-/** Tick-driven visual previews. Only Edit commits real blocks, with a fresh CAS on arrival. */
+/** Server sends sparse preview and commit events only. No entity lifecycle or per-frame updates. */
 final class ConstructionAnimation {
-    private static final int MAX_DISPLAYS = 96;
     private final ServerLevel level;
+    private final UUID job;
     private final String mode;
-    private final int rate, duration, stride;
-    private final List<Flight> flights = new ArrayList<>();
-    private int tick, lastSound = -10, lastDust = -10;
+    private final ConstructionPace pace;
+    private final List<ServerPlayer> viewers = new ArrayList<>();
+    private int first, packets, entries;
+    private boolean failed;
 
-    ConstructionAnimation(ServerLevel level, String mode, int total, int limit) {
+    ConstructionAnimation(ServerLevel level, UUID job, String mode, int total, int limit) {
         this.level = level;
+        this.job = job;
         this.mode = mode;
-        int base = switch (mode) {
-            case "fast" -> limit;
-            case "dynamic" -> 12;
-            case "cinematic" -> 4;
-            default -> throw new IllegalArgumentException("Expected fast, dynamic or cinematic animation");
-        };
-        // Reserve time for validation, network delay and rollback under the 90 s edit deadline.
-        rate = Math.min(limit, Math.max(base, (total + 799) / 800));
-        duration = mode.equals("fast") ? 0 : mode.equals("dynamic") ? 8 : 16;
-        stride = Math.max(1, (rate * duration + MAX_DISPLAYS - 1) / MAX_DISPLAYS);
+        pace = new ConstructionPace(mode, total, limit);
     }
 
     String mode() { return mode; }
+    String status() { return pace.status(); }
+    String stats() {
+        return "FX packets=" + packets + " entries=" + entries + " throttledTicks=" + pace.limitedTicks
+                + " heldTicks=" + pace.heldTicks;
+    }
 
     static void stage(List<Edit.Change> changes, boolean undo) {
         // Stable ordering within each course preserves the designer's traversal.
@@ -52,86 +47,95 @@ final class ConstructionAnimation {
         }).thenComparingInt(change -> change.pos().getY()));
     }
 
-    // Vanilla tracking and interpolation, but never save a transient display to a chunk.
-    private static final class Preview extends Display.BlockDisplay {
-        Preview(ServerLevel level, BlockState state) {
-            super(EntityType.BLOCK_DISPLAY, level);
-            CompoundTag tag = new CompoundTag();
-            tag.put("block_state", NbtUtils.writeBlockState(state));
-            tag.putInt("teleport_duration", 1);
-            readAdditionalSaveData(tag);
-        }
-        @Override public boolean shouldBeSaved() { return false; }
-    }
-
-    private record Flight(Preview block, BlockPos pos, int start, boolean rising, double height) {
-        void move(double t) {
-            // Smooth start and soft landing. Undo follows the same path in reverse.
-            double f = t * t * (3 - 2 * t);
-            block.setPos(pos.getX(), pos.getY() + height * (rising ? f : 1 - f), pos.getZ());
-            block.hasImpulse = true;
-        }
-    }
-
-    private void launch(BlockPos pos, BlockState state, boolean rising) {
-        if (state.isAir() || flights.size() >= MAX_DISPLAYS || !level.hasChunkAt(pos)) return;
-        if (level.players().stream().noneMatch(p -> p.distanceToSqr(pos.getCenter()) <= 96 * 96)) return;
-        int rise = duration == 16 ? 7 : 4;
-        // Avoid flying through a ceiling when furnishing an existing room.
-        for (int i = 1; i <= rise; i++) {
-            if (!level.isEmptyBlock(pos.above(i))) { rise = i - 1; break; }
-        }
-        if (rise == 0) return;
-        var flight = new Flight(new Preview(level, state), pos, tick, rising, rise);
-        flight.move(0);
-        if (level.addFreshEntity(flight.block())) flights.add(flight);
-    }
-
     int advance(int applied, List<Edit.Change> changes, boolean undo) {
-        if (duration == 0) return Math.min(applied + rate, changes.size());
-        tick++;
-        flights.removeIf(flight -> {
-            int age = tick - flight.start();
-            if (age >= duration || flight.block().isRemoved()) {
-                flight.block().discard();
-                return true;
+        first = applied;
+        boolean wasHeld = pace.paused();
+        int end = pace.advance(applied, changes.size(), undo, level.getServer().getAverageTickTimeNanos());
+        if (pace.duration == 0 || failed) return end;
+        if (pace.paused()) {
+            if (!wasHeld) clear();
+            return end;
+        }
+        viewers.clear();
+        for (ServerPlayer p : level.players()) {
+            if (p.connection != null && p.connection.hasChannel(ConstructionBatch.TYPE)) viewers.add(p);
+        }
+        if (!undo) emit(changes, pace.from, pace.scheduled, false, true);
+        return end;
+    }
+
+    void committed(List<Edit.Change> changes, boolean undo, int applied) {
+        if (pace.duration != 0 && !failed) emit(changes, first, applied, undo, false);
+        first = applied;
+    }
+
+    // Preserve low ceilings without loading chunks. The client interpolates the entire flight.
+    private int height(BlockPos pos) {
+        int max = pace.duration == 16 ? 7 : 4;
+        int n = 0;
+        while (n < max && level.isEmptyBlock(pos.above(n + 1))) n++;
+        return n;
+    }
+
+    private void emit(List<Edit.Change> changes, int start, int end, boolean undo, boolean preview) {
+        if (viewers.isEmpty() || end <= start) return;
+        try {
+            List<Entry> drops = new ArrayList<>(), lifts = new ArrayList<>();
+            for (int i = start; i < end; i++) {
+                if (i % pace.stride != 0) continue;
+                var change = changes.get(i);
+                boolean rising = undo || change.after().isAir();
+                if (rising && preview) continue;
+                var state = rising ? change.before() : change.after();
+                var pos = change.pos();
+                if (state.isAir() || !level.hasChunkAt(pos)) continue;
+                if (viewers.stream().noneMatch(p -> near(p, pos))) continue;
+                int height = rising || preview ? height(pos) : 0;
+                if ((rising || preview) && height == 0) continue;
+                (rising ? lifts : drops).add(new Entry(pos, state, height));
             }
-            flight.move((double)age / duration);
-            return false;
-        });
-        if (undo) return Math.min(applied + rate, changes.size());
-        // Launch the next batch while earlier batches are still in flight.
-        int first = (tick - 1) * rate;
-        for (int i = first; i < Math.min(first + rate, changes.size()); i++) {
-            if (i % stride == 0) launch(changes.get(i).pos(), changes.get(i).after(), false);
-        }
-        return tick <= duration ? applied : Math.min(applied + rate, changes.size());
-    }
-
-    void committed(Edit.Change change, boolean undo, int index) {
-        if (duration == 0) return;
-        boolean rising = undo || change.after().isAir();
-        BlockState state = rising ? change.before() : change.after();
-        if (state.isAir()) return;
-        BlockPos pos = change.pos();
-        if (rising && index % stride == 0) launch(pos, state, true);
-        if (tick - lastDust >= 2) {
-            level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, state),
-                    pos.getX() + .5, pos.getY() + .8, pos.getZ() + .5, 4, .35, .12, .35, .03);
-            lastDust = tick;
-        }
-        if (tick - lastSound >= 4) {
-            var sound = state.getSoundType();
-            level.playSound(null, pos, rising ? sound.getBreakSound() : sound.getPlaceSound(),
-                    SoundSource.BLOCKS, .55f, .94f + .04f * (tick % 5));
-            lastSound = tick;
+            send(preview ? ConstructionBatch.FALL : ConstructionBatch.LAND, drops);
+            send(ConstructionBatch.RISE, lifts);
+        } catch (RuntimeException ex) {
+            // Effects are best effort. Never roll back a valid edit on a transient viewer failure.
+            disable(ex);
         }
     }
 
-    boolean finished() { return flights.isEmpty(); }
+    private static boolean near(ServerPlayer player, BlockPos pos) {
+        return player.distanceToSqr(pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5) <= 96 * 96;
+    }
+
+    private void send(int action, List<Entry> group) {
+        if (group.isEmpty()) return;
+        for (ServerPlayer player : viewers) {
+            var visible = group.stream().filter(e -> near(player, e.pos())).toList();
+            for (int from = 0; from < visible.size(); from += ConstructionBatch.MAX_ENTRIES) {
+                var part = visible.subList(from, Math.min(visible.size(), from + ConstructionBatch.MAX_ENTRIES));
+                player.connection.send(new ConstructionBatch(level.dimension().location(), job, action, pace.duration, part));
+                packets++;
+                entries += part.size();
+            }
+        }
+    }
+
+    private void disable(RuntimeException ex) {
+        failed = true;
+        viewers.clear();
+        ArchivoxBridge.LOG.warn("Archivox disabled effects for {}", job, ex);
+    }
 
     void clear() {
-        for (var flight : flights) flight.block().discard();
-        flights.clear();
+        pace.reset(first);
+        if (packets == 0 || pace.duration == 0 || failed) return;
+        var cancel = new ConstructionBatch(level.dimension().location(), job, ConstructionBatch.CLEAR, pace.duration, List.of());
+        try {
+            for (ServerPlayer player : viewers) {
+                if (!player.isRemoved() && player.level() == level) player.connection.send(cancel);
+            }
+        } catch (RuntimeException ex) {
+            disable(ex);
+        }
+        viewers.clear();
     }
 }

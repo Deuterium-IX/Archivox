@@ -5,6 +5,7 @@ plugins {
 version = '0.4.0'
 group = 'cc.deuteriumix'
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+sourceSets.main.java.srcDir '../animation-protocol/src/main/java'
 neoForge {
     version = '21.1.248'
     runs {

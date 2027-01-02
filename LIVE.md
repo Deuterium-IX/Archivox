@@ -14,9 +14,13 @@ pnpm test:live
 # 二选一。Gradle 使用远程依赖，PowerShell 使用已安装的 Windows 服务端类库。
 ./server-bridge/gradlew.bat -p server-bridge build
 ./server-bridge/build-local.ps1 -Server ../ax-server
+# 所有玩家需要客户端动画模块
+./client-animation/build-local.ps1 -Client '../Deuterium IX/.minecraft'
 ```
 
 将 server-bridge/build/libs/archivox-bridge-0.4.0.jar 放到**服务端** mods 目录。可选安装 WorldEdit 7.3.8 以读取玩家长方体选区。写入使用 NeoForge 服务端原生接口，WorldEdit 的 //undo 和领地插件不负责这些写入。
+
+将 `client-animation/build/libs/archivox-animation-0.1.0.jar` 放入**每位玩家客户端**的 `mods` 目录，重启游戏。新版服务端桥接在连接时要求动画协议。玩家用 `/axanim off` 关闭本机效果，`/axanim on` 恢复，`/axanim status` 查看状态。无需 OP 和测试相机模组。详见[客户端动画模块](client-animation/README.md)。
 
 首次创建独立测试服时请自行阅读并接受 Minecraft EULA。在生成世界前将 server.properties 设为：
 
