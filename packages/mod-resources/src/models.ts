@@ -93,7 +93,8 @@ function png(id: string, entries: Record<string, Uint8Array>) {
   const [namespace, path] = id.split(":");
   const bytes = entries[`assets/${namespace}/textures/${path}.png`];
   const header = bytes && textureHeader(bytes);
-  if (header && header.height >= header.width) return bytes;
+  // A static model may use a rectangular sheet, e.g. a 64×32 waystone.
+  if (header) return bytes;
 }
 
 function texture(value: string, variables: Map<string, string>, entries: Record<string, Uint8Array>) {

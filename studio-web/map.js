@@ -6,7 +6,7 @@ const updated=item=>item.updatedAt||item.createdAt;
 const stamp=item=>updated(item)?fmt.format(new Date(updated(item))):'加载中';
 const bounds=item=>item.dimension.replace(/^minecraft:/,'')+' · ('+item.min.join(', ')+') → ('+item.max.join(', ')+')';
 const size=item=>item.max.map((n,i)=>n-item.min[i]+1).join(' × ');
-let generation=0,timer,notice,source,model,scene,key,place,working=false;
+let generation=0,assetsVersion=0,timer,notice,source,model,scene,key,place,working=false;
 let records=[],folder=[],page='view';
 let renewal,renewing=false,leaseWarning='';
 function notify(message){
@@ -15,10 +15,62 @@ function notify(message){
   $('toast').hidden=false;
   notice=setTimeout(()=>$('toast').hidden=true,4800);
 }
-async function api(url,data){
+const activity=$('activity'),bar=$('activityBar');
+let elapsed;
+function clearProgress(){
+  clearInterval(elapsed);
+  activity.hidden=true;
+}
+// Scope the meter to one operation. Late network or scene callbacks must never
+// replace the status of another selection or reopen a completed meter.
+function progressFor(ticket){
+  let closed=false;
+  return (message,done,total,bytes=false)=>{
+    if(closed||ticket!==generation)return;
+    if(!message){closed=true;clearProgress();return}
+    const measured=Number.isFinite(done)&&Number.isFinite(total)&&done>=0&&total>0&&done<=total;
+    const changed=activity.hidden||$('activityLabel').textContent!==message;
+    if(changed)text('activityLabel',message);
+    activity.hidden=false;
+    if(measured){
+      clearInterval(elapsed);
+      bar.max=total;
+      bar.value=done;
+      const units=bytes?count(Math.ceil(done/1024))+' / '+count(Math.ceil(total/1024))+' KB':count(done)+' / '+count(total);
+      text('activityValue',units+' · '+Math.floor(done/total*100)+'%');
+    }else if(changed||bar.hasAttribute('value')){
+      clearInterval(elapsed);
+      bar.removeAttribute('value');
+      text('activityValue','');
+      const start=performance.now();
+      elapsed=setInterval(()=>text('activityValue','已用 '+Math.floor((performance.now()-start)/1000)+' 秒'),1000);
+    }
+  };
+}
+async function receive(response,progress,name){
+  const length=response.headers.has('content-encoding')?0:Number(response.headers.get('content-length'));
+  const reader=response.body.getReader(),decoder=new TextDecoder();
+  let size=0,body='',last=-Infinity;
+  while(true){
+    const {done,value}=await reader.read();
+    if(done)break;
+    body+=decoder.decode(value,{stream:true});
+    size+=value.byteLength;
+    const now=performance.now();
+    if(now-last<60&&size!==length)continue;
+    last=now;
+    const label='正在接收'+name;
+    if(length>0)progress(label,size,length,true);
+    else progress(label+' · '+count(Math.floor(size/1024))+' KB');
+  }
+  progress('正在解析'+name);
+  return JSON.parse(body+decoder.decode());
+}
+async function api(url,data,progress){
   const options={cache:'no-store',signal:AbortSignal.timeout(url==='/materials'||url==='/singleplayer'?240000:url==='/undo'||url==='/redo'?150000:data?95000:30000)};
   if(data)Object.assign(options,{method:'POST',headers:{'content-type':'application/json','x-archivox':'map'},body:JSON.stringify(data)});
   const response=await fetch(url,options);
+  if(response.ok&&progress&&response.body)return receive(response,progress,url==='/materials'?'方块目录':'选区数据');
   const result=await response.json();
   if(!response.ok)throw Error(result.error||'连接失败，请稍后重试');
   return result;
@@ -43,6 +95,7 @@ function visible(loaded){
   if(!loaded)$('lock').disabled=true;
   if(!loaded){
     key=place=model=null;
+    $('textureStatus').hidden=true;
     $('singleplayer').disabled=true;
     text('metrics','');
     text('inspect','');
@@ -174,12 +227,16 @@ $('light').onclick=()=>{
 };
 function stop(){
   clearTimeout(timer);
+  clearProgress();
   generation++;
 }
-async function sync(){
-  stop();
+async function sync(requested=false,continuing=false){
+  if(!continuing)stop();
   const ticket=generation;
+  const progress=progressFor(ticket);
+  let waiting=false;
   try{
+    if(requested)progress('正在同步选区');
     const s=await api('/sync');
     if(ticket!==generation)return;
     setSource(s);
@@ -195,18 +252,28 @@ async function sync(){
     show('view');
     describe(s);
     if(!s.revision){
-      visible(false);
+      // While re-reading this same snapshot, keep the camera and clipping plane.
+      // A switch, lost pairing or an error must still hide the previous scene.
+      const same=s.message==='同步选区中'&&s.active?.id&&s.active.id===model?.snapshot&&s.player===model.viewer;
+      if(!same)visible(false);
       text('status',s.message||'等待游戏选区');
+      if(s.message==='同步选区中'){
+        waiting=true;
+        progress('正在读取服务器选区');
+      }
       return;
     }
-    const next=JSON.stringify([s.player,s.active?.id,s.revision]);
+    const next=JSON.stringify([s.player,s.active?.id,s.revision,assetsVersion]);
     if(next===key)return;
     const location=JSON.stringify([s.player,s.active?.id,s.dimension,s.min,s.max]);
     const keep=location===place;
     if(!keep){visible(false);text('status','正在加载选区…')}
-    const result=await api('/source/site.json');
+    progress('正在读取选区数据');
+    const result=await api('/source/site.json',undefined,progress);
     if(ticket!==generation||result.revision!==s.revision)return;
-    visible(true);
+    // Keep the empty-state cover until the renderer has replaced the old map.
+    $('canvas').hidden=false;
+    progress('正在准备三维预览');
     if(!scene){
       const mod=await import('/scene.js');
       if(ticket!==generation)return;
@@ -214,12 +281,23 @@ async function sync(){
         scene=mod.scene($('canvas'),([x,y,z,state])=>text('inspect',[x,y,z].join(' ')+' · '+state),()=>{});
       }catch{throw Error('无法初始化三维画面，请开启浏览器硬件加速后刷新')}
     }
-    scene.load(result,keep);
+    const stats=await scene.load(result,keep,progress);
+    if(ticket!==generation)return;
+    visible(true);
     model=result;
     permissions();
     if(keep)slice();
     else{resetSlice();viewpoint('home')}
     text('metrics',bounds(result)+'　·　'+size(result)+'　·　'+result.blocks.length.toLocaleString('zh-CN')+' 个方块');
+    const covered=Number.isFinite(stats?.textured)&&Number.isFinite(stats.total)&&Number.isFinite(stats.fallback);
+    $('textureStatus').hidden=!covered;
+    if(covered){
+      text('textureStatus','客户端材质 '+count(stats.textured)+' / '+count(stats.total)+' 格 · 简化显示 '+count(stats.fallback)+' 格');
+      $('textureStatus').classList.toggle('warning',stats.fallback>0);
+      $('textureStatus').title=stats.fallback?
+        ['以下方块使用简化模型或材质',...(stats.simplified||[]).map(([id,n])=>id+' × '+count(n))].join('\n'):
+        '当前选区使用客户端模型和贴图，动态贴图取首帧';
+    }
     text('inspect','点击方块查看材质');
     place=location;
     key=next;
@@ -231,7 +309,8 @@ async function sync(){
       $('pairForm').querySelector('.error').textContent='连接失败，请检查本地服务后刷新。';
     }else text('status',e.message||'同步中断，正在重试');
   }finally{
-    if(ticket===generation&&page==='view')timer=setTimeout(sync,1200);
+    if(!waiting)progress();
+    if(ticket===generation&&page==='view')timer=setTimeout(()=>sync(false,waiting),1200);
   }
 }
 $('account').onclick=()=>{
@@ -272,17 +351,19 @@ formAction('pairForm',async fields=>{
 async function switchTo(id){
   if(!canSwitch())return;
   stop();
+  const progress=progressFor(generation);
+  progress(id?'正在打开共享快照':'正在恢复实时选区');
   working=true;
   try{
     await api('/switch',{id});
     visible(false);
     text('status','正在切换选区…');
     show('view');
-    await sync();
+    await sync(true);
   }catch(e){
     notify(e.message);
     if(page==='view')sync();
-  }finally{working=false;permissions()}
+  }finally{progress();working=false;permissions()}
 }
 $('libraryBack').onclick=$('back').onclick=()=>switchTo(null);
 const singleButtons=[$('singleplayer'),$('librarySingleplayer')],singleTip=$('singleTip');
@@ -450,11 +531,29 @@ formAction('manageForm',async fields=>{
   const {item:{id,version},action}=operation;
   const body={id,version};
   if(action==='edit')Object.assign(body,labels(fields),{replace:fields.has('replace')});
-  await api('/'+action,body);
+  const refresh=action==='refresh';
+  if(refresh){
+    stop();
+    $('refreshProgress').append(activity);
+    $('cancelManage').disabled=true;
+    progressFor(generation)('正在从服务器读取方块并更新快照');
+  }
+  try{
+    await api('/'+action,body);
+  }catch(e){
+    if(refresh)timer=setTimeout(page==='library'?()=>library(true):sync,1200);
+    throw e;
+  }finally{
+    if(refresh){
+      clearProgress();
+      document.body.append(activity);
+      $('cancelManage').disabled=false;
+    }
+  }
   manage.close();
   notify(actions[action][2]);
   if(page==='library')await library();
-  else await sync();
+  else await sync(refresh);
 });
 const inside=(path,root)=>root.every((v,i)=>v===path[i]);
 function drawList(){
@@ -520,8 +619,10 @@ $('libraryTab').onclick=()=>{if(!working)library()};
 async function library(poll=false){
   stop();
   const ticket=generation;
+  const progress=progressFor(ticket);
   show('library');
   if(!poll){
+    progress('正在读取共享快照列表');
     $('librarySingleplayer').hidden=true;
     $('libraryBack').hidden=true;
     text('current','');
@@ -554,6 +655,7 @@ async function library(poll=false){
       singlePermissions();
     }
   }finally{
+    progress();
     if(ticket===generation&&page==='library')timer=setTimeout(()=>library(true),5000);
   }
 }
@@ -747,12 +849,19 @@ $('clientForm').onsubmit=e=>{
 $('detectClient').onclick=()=>loadMaterials({clientPath:''});
 async function loadMaterials(args){
   if(paletteBusy)return;
+  const ticket=generation,progress=progressFor(ticket);
+  const rescan=args.rescan||Object.hasOwn(args,'clientPath');
   paletteLoading(true);
   text('paletteError','');
   text('cacheStatus','正在检查客户端与缓存…');
   $('palette').hidden=true;
   try{
-    const data=await api('/materials',args);
+    progress(rescan?'正在扫描客户端与模组':'正在检查模组与本地缓存');
+    const data=await api('/materials',args,progress);
+    // A snapshot revision describes blocks, not the local resource files.
+    if(rescan||palette&&data.clientPath!==palette.clientPath)assetsVersion++;
+    if(ticket!==generation)return;
+    progress('正在整理方块分类');
     const {stats,blocks,clientPath}=data;
     palette=data;
     $('clientPath').value=$('clientPath').title=clientPath||'';
@@ -773,10 +882,15 @@ async function loadMaterials(args){
     drawCategories();
     filterBlocks();
   }catch(e){
+    if(ticket!==generation)return;
     text('paletteError',e.message);
     text('cacheStatus','读取失败，请核对目录后重试');
     text('paletteStats','');
-  }finally{paletteLoading(false)}
+  }finally{
+    progress();
+    paletteLoading(false);
+    if(ticket!==generation&&page==='blocks')loadMaterials({});
+  }
 }
 function paletteStats(){
   const enabled=palette.blocks.reduce((n,b)=>n+Number(usable(b)),0);
@@ -942,4 +1056,4 @@ $('blocksTab').onclick=()=>{
   }
   timer=setTimeout(poll,5000);
 };
-sync();
+sync(true);

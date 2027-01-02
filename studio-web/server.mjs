@@ -8,11 +8,13 @@ import {randomBytes} from 'node:crypto';
 const home=import.meta.dirname;
 const three=join(home,'../apps/studio/node_modules/three');
 const gallery={v1:join(home,'../../gallery'),v2:join(home,'../../gallery-v2')};
-const files=new Map(['index.html','ui.js','scene.js','style.css','map.html','map.js','map.css'].map(file=>['/'+file,join(home,file)]));
+const files=new Map(['index.html','ui.js','scene.js','surface.js','style.css','map.html','map.js','map.css'].map(file=>['/'+file,join(home,file)]));
+files.set('/mark.svg',join(home,'mark.svg'));
 files.set('/three.module.js',join(three,'build/three.module.js'));
 files.set('/three.core.js',join(three,'build/three.core.js'));
 files.set('/orbit.js',join(three,'examples/jsm/controls/OrbitControls.js'));
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.json':'application/json','.jpg':'image/jpeg','.png':'image/png'};
+mime['.svg']='image/svg+xml';
 const photos=['facade','nave','altar','rose','rose-night','buttresses','dusk','shore',...Array.from({length:8},(_,i)=>'survey-'+i)];
 const renders=['cover','front','nave','dusk','altar','loft','transept'].map(name=>'render/'+name);
 async function json(path){
@@ -35,7 +37,10 @@ export async function startStudio({port=18780,feed=follower(),mapOnly=false}={})
 const authority='127.0.0.1:'+port;
 async function handle(req,res){
   const nonce=randomBytes(18).toString('base64');
-  const send=(status,obj)=>res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(obj));
+  const send=(status,obj)=>{
+    const bytes=Buffer.from(JSON.stringify(obj));
+    res.writeHead(status,{'Content-Type':'application/json','Content-Length':bytes.length}).end(bytes);
+  };
   res.setHeader('Cross-Origin-Resource-Policy','same-origin');
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('X-Frame-Options','DENY');
@@ -45,6 +50,15 @@ async function handle(req,res){
   if(req.headers.host!==authority||req.headers.origin&&req.headers.origin!=='http://'+authority)return send(403,{error:'仅允许本机工作台访问'});
   const path=req.url.split('?')[0];
   if(mapOnly&&feed.operation){
+    if(req.method==='GET'&&path==='/surface'){
+      const data=feed.get('source');
+      const matches=()=>data?.revision&&data.revision===new URLSearchParams(req.url.split('?')[1]).get('revision');
+      if(!matches())return send(409,{});
+      const {surface}=await import('./surface.mjs');
+      const result=await surface(data.blocks);
+      if(feed.get('source')?.revision!==data.revision)return send(409,{});
+      return send(200,result);
+    }
     if(req.method==='GET'&&/^\/material-icon\/[a-f0-9]{64}\.png$/.test(path)){
       const {iconFile}=await import('../packages/live-agent/materials.mjs');
       const image=await iconFile(path);

@@ -96,7 +96,7 @@ export async function gameDirectory(clientPath){
 
 // A few local asset packs exceed the upload reader's 128 MiB cap. Use only
 // bounded metadata/resources from single-disk, non-Zip64 JARs for those files.
-function archive(bytes){
+export function archive(bytes){
   if(bytes.length<=maxArchiveBytes)return openResourceArchive(bytes);
   const u16=p=>bytes.readUInt16LE(p),u32=p=>bytes.readUInt32LE(p);
   let end=bytes.length-22;
@@ -235,7 +235,7 @@ export async function scanClient(clientPath,cacheDir=join(process.env.CODEX_HOME
   const cache=resolve(cacheDir),png=join(cache,'textures');
   await mkdir(png,{recursive:true,mode:0o700});
   const stats={scanned:0,reused:0,total:files.length},keys=[],issues=[];
-  const mods=new Map(),states=new Map(),models=new Map(),textures=new Map();
+  const mods=new Map(),states=new Map(),models=new Map(),textures=new Map(),sources=new Map();
   const labels={zh_cn:{},en_us:{}};
   for(const file of files){
     const info=await stat(file);
@@ -252,9 +252,20 @@ export async function scanClient(clientPath,cacheDir=join(process.env.CODEX_HOME
       await atomic(cached,JSON.stringify(layer));
     }else stats.reused++;
     for(const mod of layer.mods)mods.set(mod.id,mod);
-    for(const block of layer.blocks)states.set(block.id,block);
-    for(const [id,parent,refs] of layer.models)models.set(id,[parent,refs]);
-    for(const id of layer.textures)textures.set(id,{file,key});
+    // Keep source paths private. The viewer only receives resolved faces and pixels.
+    const jar={file,size:info.size,mtime:info.mtimeMs};
+    for(const block of layer.blocks){
+      states.set(block.id,block);
+      sources.set('state/'+block.id,jar);
+    }
+    for(const [id,parent,refs] of layer.models){
+      models.set(id,[parent,refs]);
+      sources.set('model/'+id,jar);
+    }
+    for(const id of layer.textures){
+      textures.set(id,{file,key});
+      sources.set('texture/'+id,jar);
+    }
     for(const lang of ['zh_cn','en_us'])Object.assign(labels[lang],layer[lang]);
   }
   for(const {lang,file} of locales)language(labels,lang,await json(file));
@@ -297,5 +308,5 @@ export async function scanClient(clientPath,cacheDir=join(process.env.CODEX_HOME
     }
     await Promise.all(batch);
   }
-  return {mods:[...mods.values()],blocks,stats,fingerprint,issues};
+  return {mods:[...mods.values()],blocks,stats,fingerprint,issues,sources};
 }

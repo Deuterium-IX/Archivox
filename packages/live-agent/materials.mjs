@@ -4,6 +4,8 @@ import {randomUUID} from 'node:crypto';
 import {file} from './map-config.mjs';
 import {discoverClient,scanClient,gameDirectory} from './client-catalog.mjs';
 import {camoMaterials} from './block-states.mjs';
+import {addModelFacts} from './client-models.mjs';
+import {decodeTexture} from '../mod-resources/src/png-tones.ts';
 
 const root=join(dirname(file),'archivox-materials'),cache=join(root,'cache'),settings=join(root,'client.json');
 async function save(path,data){
@@ -15,7 +17,7 @@ async function save(path,data){
 const clean=(s,n=96)=>String(s||'').replace(/§.|[\x00-\x1f]/g,' ').trim().slice(0,n);
 const read=async path=>JSON.parse(await readFile(path,'utf8'));
 const categories=[
- ['照明与装饰',/light|lamp|torch|lantern|灯|火把|蜡烛/],
+ ['照明与装饰',/glowstone|lamp|torch|lantern|灯|火把|蜡烛/],
  ['家具与陈设',/chair|bench|table|carpet|shelf|furniture|sofa|desk|床|椅|凳|家具|桌|柜/],
  ['门窗与玻璃',/pane|glass|door|window|窗|玻璃|门/],
  ['建筑构件',/stairs|slab|fence|wall|frame|pillar|slope|roof|栏|楼梯|台阶|屋顶/],
@@ -33,23 +35,47 @@ const workstations=new Map(Object.entries({
   grindstone:'砂轮，用于修理和祛魔，检查支架朝向和固定面'
 }));
 function use(b){
-  const text=b.id+' '+b.name;
+  // A namespace such as farmersdelight must not classify its crates as lights.
+  const [,path]=b.id.split(':');
+  const text=path+' '+b.name;
   const station=b.id.startsWith('minecraft:')&&workstations.get(b.id.slice(10));
   if(station)return '可交互 · '+station+'，留出可到达的操作位';
   if(b.id==='framedblocks:framed_slope')return '覆面斜坡，适合曲面屋檐和坡顶，下半坡的高端为 facing，必须指定 camo';
-  if(b.id==='framedblocks:framed_panel')return '覆面竖板，适合障子、薄墙、柜侧和窗格，面板靠 facing 一侧，必须指定 camo';
-  if(b.id.startsWith('framedblocks:'))return '薄板、斜面收边，按朝向和覆面材质设计';
+  if(b.id==='framedblocks:framed_panel')return '覆面竖板，用于薄墙、柜侧或窗框，面板贴 facing 一侧。必须指定 camo，另留窗洞';
+  if(b.id==='framedblocks:framed_slope_slab')return '覆面半坡，单格升高半格。top_half 选择所在半格，half 控制倒置，适合曲面屋檐';
+  if(b.id==='framedblocks:framed_elevated_slope_slab')return '覆面半坡带半格底座，适合与低半坡接成缓坡屋面';
+  if(b.id==='framedblocks:framed_layered_cube')return '覆面分层薄板，厚度为 layers / 8，用于屋脊压边与细部';
+  if(/^yuushya:gray_tile_(lower|upper)$/.test(b.id))return '灰色筒瓦，沿 facing 方向依次用 lower 与 upper 衔接成两格升一格的瓦屋顶，留意瓦垄搭接';
+  if(b.id.startsWith('framedblocks:'))return '框架形体由模组动态生成，先核对服务器支持的形状与覆面';
+  if(b.id==='minecraft:tinted_glass')return '遮光玻璃，可透视但阻挡光照，适合暗室';
+  if(b.id==='minecraft:glass'||b.id.startsWith('minecraft:')&&path.endsWith('_stained_glass'))
+    return '整格玻璃，适合天窗和幕墙采光，保留门窗开口';
+  if(b.id==='minecraft:lantern'||b.id==='minecraft:soul_lantern')return '照明，可落地或以 hanging=true 吊挂，检查支撑';
+  if(b.id==='minecraft:chain')return '细链，按 axis 指定延伸方向，吊灯上方用竖链';
+  if(b.id==='minecraft:iron_bars'||b.tags?.includes('c:glass_panes')||path.endsWith('_pane'))
+    return '薄片隔断，按邻接设置东南西北连接，无通行开口'+(path==='iron_bars'?'':'，适合窗格采光');
+  if(b.id.startsWith('minecraft:')&&path.endsWith('_fence'))return '栅栏，按邻接设置四向连接，碰撞高于可见栏杆，勿占用通道';
+  if(b.id.startsWith('minecraft:')&&path.endsWith('_leaves'))return '树冠或绿篱，保留疏密和树干支撑，设置 persistent=true';
+  if(b.id.startsWith('another_furniture:')&&b.supported){
+    if(path.endsWith('_table'))return '桌面和桌腿组合模型，按 facing 布置，检查拼桌后桌腿和座位净距';
+    return '座椅，按 facing 朝向桌面或景观，前方留出进出空间';
+  }
   if(b.id.startsWith('minecraft:potted_'))return '盆景，摆在有承托的案头、窗台或廊下';
   if(b.id.endsWith('_carpet'))return '薄地毯或坐垫，需下方承托';
   if(b.id.startsWith('cluttered:')&&b.id.includes('bookshelf'))return '带书或摆件的装饰架，适合书房和茶室，不作容器';
   if(b.id.startsWith('cluttered:')&&b.id.includes('wallpaper'))return '室内墙纸，可在墙脚和墙顶搭配相应饰边';
+  if(b.id==='cluttered:wicker_block')return '编织饰面，适合席面、坐席地台与隔断，注意纹理拼接';
+  if(b.id.startsWith('cluttered:')&&path.includes('window')&&b.supported)return '整格窗体，窗格由贴图表现，适合采光或屏风，不能通行';
   if(b.id.startsWith('mcwpaths:'))return '薄型铺路构件，先检查与相邻路面之间的高差';
-  if(b.id.startsWith('yuushya:')&&b.id.includes('framed_'))return '带边框的木饰面，用于裙墙和门头分格';
+  if(b.id.startsWith('mcwroofs:')&&path.endsWith('_roof_block'))return '整格屋顶瓦材，坡面另用斜坡或楼梯塑形';
+  if(b.id.startsWith('yuushya:')&&path.includes('framed_'))return '整格镶框木饰面，用于裙墙和门头分格，无 camo 覆面属性';
+  if(/^(farmersdelight|farmersrespite|fruitsdelight|veggiesdelight|bakeries|yeastnfeast)$/.test(b.mod)&&
+    /(_crate|_sack|_bag)$|^bag_of_/.test(path))return '食材陈列，适合备餐间或仓库，不能代替可开合的储物容器';
   if(b.light>0||/lamp|lantern|灯/.test(text))return '室内照明、沿路布灯或立面点光'+(b.light?'，亮度 '+b.light:'');
-  if(/stairs|roof|楼梯/.test(text))return '楼梯或屋檐，检查朝向和上下半部';
-  if(/slab|台阶/.test(text))return '半格收边、铺装或檐口';
+  if(b.kind==='StairBlock'||b.tags?.includes('minecraft:stairs')||/stairs|楼梯/.test(text))return '楼梯或屋檐，facing 指向高端，half 控制倒置，shape 指定转角';
+  if(b.kind==='SlabBlock'||b.tags?.includes('minecraft:slabs')||/slab|台阶/.test(text))return '半格收边、铺装或檐口，type 选择上半、下半或双层';
   if(/glass|window|pane|玻璃/.test(text))return '采光与隔断，注意相邻连接';
-  if(/bench|chair|sofa|椅|长凳/.test(text))return '室内座椅或庭院休息区，预留进出通道';
+  if(b.tags?.includes('another_furniture:seats')||/bench|chair|sofa|椅|长凳/.test(text))return '室内座椅或庭院休息区，预留进出通道';
   if(/table|desk|桌/.test(text))return '室内桌面，周边预留座位';
   if(/fence|wall|栏杆/.test(text))return '围墙或栏杆，检查连接状态';
   if(/tile|paving|地砖/.test(text))return '铺地、台基或立面饰面';
@@ -88,7 +114,7 @@ export function combine(scan,runtime,policy){
     const mod=id.split(':')[0],m=descriptors.get(mod);
     if(!mods.has(mod))mods.set(mod,{id:mod,name:clean(m?.name)||mod,description:clean(m?.description,350),version:clean(m?.version),enabled:!disabledMods.has(mod)});
     const name=clean(r?.name&&r.name!==id?r.name:a?.name)||id;
-    const key=id+' '+name;
+    const key=id.split(':')[1]+' '+name;
     const tabs=[...new Set((r?.tabs||[]).map(t=>clean(t)).filter(Boolean))];
     const category=categories.find(([,re])=>re.test(key))?.[0]||'其他方块';
     const active=supported.has(id)&&(!runtime||!!r);
@@ -100,7 +126,7 @@ export function combine(scan,runtime,policy){
         icon='/material-icon/'+image;icons.set(icon,a.texture);
       }
     }
-    const row={id,mod,name,category,tabs,icon,usage:use({...r,id,name}),allowed:!disabled.has(id),supported:active,reason};
+    const row={id,mod,name,category,tabs,icon,usage:use({...r,id,name,mod,supported:active}),allowed:!disabled.has(id),supported:active,reason};
     items.push(row);
   }
   const covers=camoMaterials.filter(name=>!disabledMods.has('minecraft')&&
@@ -110,10 +136,56 @@ export function combine(scan,runtime,policy){
     const a=assets.get(b.id),r=live.get(b.id);
     let properties=r?.properties||a?.properties;
     if(b.id.startsWith('another_furniture:')&&b.supported)properties={facing:['north','east','south','west']};
-    if(b.id.startsWith('framedblocks:')&&b.supported)properties={camo:covers,facing:['north','east','south','west'],...(b.id.endsWith('slope')?{half:['bottom','top']}:{})};
+    if(b.id.startsWith('framedblocks:')&&b.supported){
+      const horizontal=['north','east','south','west'];
+      properties={camo:covers,facing:horizontal};
+      if(b.id.includes('slope'))properties.half=['bottom','top'];
+      if(b.id==='framedblocks:framed_slope_slab')properties.top_half=['false','true'];
+      if(b.id==='framedblocks:framed_layered_cube'){
+        properties.facing=[...horizontal,'up','down'];
+        properties.layers=['1','2','3','4','5','6','7','8'];
+      }
+    }
+    if(b.supported&&/^yuushya:gray_tile_(lower|upper)$/.test(b.id))
+      properties={facing:['north','east','south','west'],form:['0'],pos:['middle','none','left','right'],waterlogged:['false']};
+    if(b.supported&&properties?.waterlogged)properties={...properties,waterlogged:['false']};
+    if(b.supported&&b.id.endsWith('_leaves')&&properties?.persistent)properties={...properties,persistent:['true']};
+    // The registry can describe many more states than the bridge accepts.
+    // Never suggest raw type, solid, glowing, variant, etc. as writable defaults.
+    const defaults=r?.defaults&&Object.fromEntries(Object.entries(r.defaults)
+      .filter(([name,value])=>properties?.[name]?.includes(value)));
     return {...b,enabled:enabled(b),modName:mods.get(b.mod).name,description:clean(r?.description||a?.description,220),
-      properties,defaults:r?.defaults,model:a?.model,tags:(r?.tags||a?.tags||[]).slice(0,14),light:r?.light,solid:r?.solid,blockEntity:r?.blockEntity};
+      properties,defaults,model:a?.model,kind:r?.kind,render:r?.render,tags:(r?.tags||[]).slice(0,14),
+      light:r?.light,solid:r?.solid,blockEntity:r?.blockEntity};
   }};
+}
+
+const evidence='usage 是用途建议。kind、tags、light 和 solid 来自客户端注册表，light 是默认发光等级，solid 不是碰撞箱。renderBounds 是默认或首个可用状态的静态模型范围，XYZ 每格 16 单位，faces 为面数，sprites 为贴图数。形状会随朝向和连接变化。框架以形状和 camo 为准。texture 是代表贴图首帧的像素统计，不代表整块透光率或可通行面积。';
+// Only read validated local cache entries. Cache measurements by asset hash,
+// not by block name, so a changed texture in a new jar gets a fresh reading.
+const measurements=new Map();
+export function measureTexture(bytes){
+  const image=decodeTexture(bytes,n=>n<=262144);
+  if(!image)return;
+  const {width,height,pixels}=image;
+  let clear=0,partial=0;
+  for(let i=3;i<pixels.length;i+=4){
+    if(!pixels[i])clear++;
+    else if(pixels[i]<255)partial++;
+  }
+  return {width,height,clearPixels:clear,translucentPixels:partial};
+}
+async function describe(index,row){
+  const detail=index.detail(row),path=index.icons.get(row.icon);
+  // A bare frame's checker texture is unrelated to its chosen camouflage.
+  if(path&&row.mod!=='framedblocks'){
+    if(!measurements.has(path)){
+      if(measurements.size>=512)measurements.delete(measurements.keys().next().value);
+      measurements.set(path,stat(path).then(info=>info.size<=512*1024?readFile(path).then(measureTexture):undefined).catch(()=>undefined));
+    }
+    detail.texture=await measurements.get(path);
+  }
+  return detail;
 }
 
 let last,pending,icons=new Map();
@@ -141,7 +213,7 @@ async function resolveScan(options){
   if(explicit)await save(settings,{path:preferred?path:""});
   return last={path,scan,runtime,at:Date.now()};
 }
-async function load(options={}){
+export async function load(options={}){
   if(pending){
     if(!Object.keys(options).length)return pending;
     await pending.catch(()=>{});
@@ -163,36 +235,78 @@ export async function searchMaterials(policy,{query='',mod='',limit=24,includeDi
   const result=combine(scan,runtime,policy);
   const words=query.toLowerCase().trim().split(/\s+/);
   const modNames=new Map(result.mods.map(m=>[m.id,m.name]));
-  const found=result.blocks.filter(b=>(includeDisabled||result.enabled(b))&&(!mod||b.mod===mod)&&
-    words.every(key=>[b.id,b.name,b.category,b.usage,modNames.get(b.mod),...b.tabs].join(' ').toLowerCase().includes(key)));
-  return {clientPath:path,runtime:!!runtime,total:found.length,revision:policy.revision,
+  const registry=new Map(runtime?.blocks.map(b=>[b.id,b])||[]);
+  const found=result.blocks.filter(b=>{
+    if((!includeDisabled&&!result.enabled(b))||(mod&&b.mod!==mod))return false;
+    const r=registry.get(b.id);
+    const text=[b.id,b.name,b.category,b.usage,modNames.get(b.mod),...b.tabs,r?.kind,...(r?.tags||[])].join(' ').toLowerCase();
+    return words.every(key=>text.includes(key));
+  });
+  const selected=found.slice(0,Math.max(1,Math.min(limit,50)));
+  const blocks=await Promise.all(selected.map(b=>describe(result,b)));
+  await addModelFacts(blocks,{scan,runtime});
+  return {clientPath:path,runtime:!!runtime,total:found.length,revision:policy.revision,evidence,
     mods:result.mods.filter(m=>m.id===mod||(!mod&&m.enabled&&found.some(b=>b.mod===m.id))).map(m=>({...m,description:m.description.slice(0,120)})).slice(0,32),
-    blocks:found.slice(0,Math.max(1,Math.min(limit,50))).map(result.detail)};
+    blocks};
 }
 export async function designMaterials(policy,wish=''){
   const {scan,runtime}=await load();
+  return designGuide(scan,runtime,policy,wish);
+}
+export async function designGuide(scan,runtime,policy,wish=''){
   const index=combine(scan,runtime,policy);
   const usable=index.blocks.filter(index.enabled),groups=new Map();
   const info=new Map(index.mods.map(m=>[m.id,m]));
-  const keywords=wish.toLowerCase().match(/交互|工作台|工坊|织布|制图|切石|砂轮|框架|斜坡|面板|盆景|坐垫|门窗|采光|窗|玻璃|铺地|地砖|铺装|台阶|装饰|灯|室内|椅|桌|屋顶|屋檐|楼梯|柱|墙|栏杆|石|砖|木|[a-z0-9_]+/g)||[];
-  if(/功能|生活|工坊|有人居住/.test(wish))keywords.push('交互');
-  const score=b=>(wish.includes(b.name)||wish.includes(b.id)?100:0)+keywords.filter(w=>(b.name+b.usage+b.id).toLowerCase().includes(w)).length;
-  for(const row of usable){
-    if(!groups.has(row.mod))groups.set(row.mod,[]);
-    const group=groups.get(row.mod);
-    group.push(row);
+  const keywords=new Set(wish.toLowerCase().match(/交互|工作台|工坊|织布|制图|切石|砂轮|框架|斜坡|面板|盆景|坐垫|采光|天窗|窗|玻璃|隔断|透视|遮光|照明|铺地|地砖|铺装|台阶|装饰|灯|室内|椅|桌|屋顶|屋檐|楼梯|柱|墙|栏杆|石|砖|木|[a-z0-9_]+/g));
+  if(/功能|工坊|交互/.test(wish))keywords.add('可交互');
+  if(/坡顶|屋面|屋顶|屋檐|瓦面|筒瓦|唐破风/.test(wish)){
+    keywords.add('斜坡');
+    keywords.add('筒瓦');
   }
-  for(const rows of groups.values())rows.sort((a,b)=>score(b)-score(a));
-  const groupsData=[...groups].sort(([a],[b])=>Number(wish.includes(b))-Number(wish.includes(a)));
-  return {available:usable.map(b=>b.id),revision:policy.revision,enabled:usable.length,runtime:!!runtime,disabledMods:policy.disabledMods,
+  if(/圆润|弧形|圆弧|缓坡|曲面|唐破风|翘檐/.test(wish)){
+    keywords.add('曲面');
+    keywords.add('半坡');
+    keywords.add('缓坡');
+  }
+  if(/屏风|薄墙|隔断/.test(wish))keywords.add('竖板');
+  if(/道路|参道|街道|步道/.test(wish))keywords.add('铺路');
+  if(/书房|图书馆/.test(wish))keywords.add('书房');
+  if(/采光|透光|天窗/.test(wish))keywords.add('采光');
+  const daylight=keywords.has('采光')&&!keywords.has('遮光');
+  // Prefer a suitable construction detail over several colours of the same piece.
+  const rank=new Map();
+  for(const row of usable){
+    const text=(row.name+row.usage+row.id).toLowerCase();
+    let score=wish.includes(row.name)||wish.includes(row.id)?100:0;
+    for(const term of keywords)if(text.includes(term))score+=term.length>1?4:1;
+    if(daylight&&row.id==='minecraft:tinted_glass')score-=12;
+    rank.set(row,score);
+    if(!groups.has(row.mod))groups.set(row.mod,[]);
+    groups.get(row.mod).push(row);
+  }
+  for(const rows of groups.values()){
+    rows.sort((a,b)=>rank.get(b)-rank.get(a));
+    const seen=new Set();
+    for(const b of rows){
+      if(seen.has(b.usage))rank.set(b,rank.get(b)-3);
+      seen.add(b.usage);
+    }
+    rows.sort((a,b)=>rank.get(b)-rank.get(a));
+  }
+  const groupsData=[...groups].sort(([a,x],[b,y])=>Number(wish.includes(b))-Number(wish.includes(a))||rank.get(y[0])-rank.get(x[0]));
+  async function sample(b){
+    const {properties,light,texture,model,kind,solid}=await describe(index,b);
+    return {id:b.id,name:b.name,usage:b.usage,category:b.tabs[0]||b.category,
+      kind,solid,light,model:b.mod==='framedblocks'?undefined:model,texture,
+      properties:properties&&Object.keys(properties).length?properties:undefined};
+  }
+  const guide={available:usable.map(b=>b.id),revision:policy.revision,enabled:usable.length,runtime:!!runtime,disabledMods:policy.disabledMods,evidence,
     disabledBlocks:policy.disabledBlocks.slice(0,80),
-    palette:groupsData.slice(0,32).map(([mod,rows])=>({mod,name:info.get(mod).name,count:rows.length,
+    palette:await Promise.all(groupsData.slice(0,32).map(async ([mod,rows])=>({mod,name:info.get(mod).name,count:rows.length,
       description:info.get(mod).description.slice(0,120),
-      samples:rows.slice(0,mod==='minecraft'?5:3).map(b=>{
-        const {properties,light}=index.detail(b);
-        return {id:b.id,name:b.name,usage:b.usage,category:b.tabs[0]||b.category,
-          light:light||undefined,properties:properties&&Object.keys(properties).length?properties:undefined};
-      })}))};
+      samples:await Promise.all(rows.slice(0,mod==='minecraft'?5:3).map(sample))})))};
+  await addModelFacts(guide.palette.flatMap(m=>m.samples),{scan,runtime});
+  return guide;
 }
 if(import.meta.main){
   const [importFile,clientPath]=process.argv.slice(2);

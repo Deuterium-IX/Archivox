@@ -2,6 +2,7 @@
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Archivox · 选区地图</title>
+<link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/map.css">
 <script type="importmap" nonce="NONCE">{"imports":{"three":"/three.module.js"}}</script>
 <script type="module" src="/map.js"></script>
@@ -11,7 +12,7 @@
   <nav hidden><button id="viewTab" class="on">三维选区</button><button id="libraryTab">选区库</button><button id="blocksTab">方块与模组</button></nav>
   <button id="account" hidden><span id="player"></span>换号</button>
 </header>
-<main id="welcome">
+<main id="welcome" hidden>
   <section class="card">
     <small>DEUTERIUM IX</small>
     <h1>连接游戏角色</h1>
@@ -68,7 +69,7 @@
       <input type="range" aria-label="剖切位置" id="height"><output id="level"></output><button id="reset">复位</button>
     </div>
   </section>
-  <footer><span id="inspect">点击方块查看材质</span><span>拖动旋转 · 右键平移 · 滚轮缩放</span></footer>
+  <footer><span id="inspect">点击方块查看材质</span><span id="textureStatus" hidden></span><span>拖动旋转 · 右键平移 · 滚轮缩放</span></footer>
 </main>
 <main id="library" hidden>
   <div class="source">
@@ -150,6 +151,7 @@
     <h2 id="manageTitle"></h2>
     <div class="target"><b id="targetName"></b><div id="targetBounds"></div></div>
     <p id="manageNote"></p>
+    <div id="refreshProgress"></div>
     <fieldset id="editFields" disabled hidden>
       <label>选区名称<input name="name" required maxlength="64"></label>
       <label>共享目录<input name="path" required list="paths" placeholder="用 / 分隔 1–8 级目录"></label>
@@ -202,5 +204,9 @@
     </section>
   </div>
 </dialog>
+<div id="activity" hidden>
+  <div><b id="activityLabel" role="status"></b><span id="activityValue"></span></div>
+  <progress id="activityBar" aria-labelledby="activityLabel"></progress>
+</div>
 <div id="toast" hidden role="status"></div>
 </body></html>

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {combine,policyGuard} from './materials.mjs';
+import {combine,designGuide,measureTexture,policyGuard} from './materials.mjs';
 import {compileDesign,withMaterials} from './geometry.mjs';
 
 import {detailState} from './block-states.mjs';
@@ -61,4 +61,59 @@ test('a frame requires an available cover and never recommends disabled covers',
   };
   assert.deepEqual(sample(['minecraft:oak_planks']).properties.camo,['spruce_planks']);
   assert.equal(sample(supported.slice(1)).enabled,false);
+});
+test('representative texture evidence distinguishes holes from translucent texels',()=>{
+  // RGBA strip with one clear, one partially transparent and one opaque pixel.
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAABCAYAAAAb4BS0AAAAFUlEQVR4nGP4z8DAwPCfoYGB4f9/ABh3BH0o7sXqAAAAAElFTkSuQmCC','base64');
+  assert.deepEqual(measureTexture(png),{width:3,height:1,clearPixels:1,translucentPixels:1});
+  assert.equal(measureTexture(png.subarray(0,15)),undefined);
+});
+test('guide ranks by function, not colour or a misleading namespace',async()=>{
+  const supported=['minecraft:tinted_glass','minecraft:glass','minecraft:oak_log','minecraft:stone',
+    'minecraft:glass_pane','minecraft:glowstone','minecraft:lantern','minecraft:spruce_log',
+    'framedblocks:framed_panel','framedblocks:framed_slope','minecraft:oak_planks',
+    'farmersdelight:carrot_crate','yuushya:oak_framed_planks','mcwroofs:white_roof_block'];
+  const assets={mods:[],blocks:supported.map(id=>({id}))};
+  const guide=await designGuide(assets,null,{...policy,supported},'天窗采光和屋檐');
+  const from=mod=>guide.palette.find(m=>m.mod===mod).samples;
+  assert.equal(from('framedblocks')[0].id,'framedblocks:framed_slope');
+  assert.equal(from('minecraft')[0].id,'minecraft:glass');
+  assert.equal(from('minecraft').some(b=>b.id==='minecraft:tinted_glass'),false);
+  assert.match(from('farmersdelight')[0].usage,/食材/);
+  assert.notEqual(from('farmersdelight')[0].category,'照明与装饰');
+  assert.match(from('yuushya')[0].usage,/整格/);
+  assert.match(from('mcwroofs')[0].usage,/整格/);
+});
+test('registry facts do not imply writable properties, light transmission or full collision',async()=>{
+  const slope='framedblocks:framed_slope',window='cluttered:wooden_window_divided',cover='minecraft:oak_planks';
+  const catalog={mods:[],blocks:[{id:slope,model:'framedblocks:block/framed_cube'},{id:window,model:'cluttered:block/wooden_window_divided'}]};
+  const profile={mods:[],blocks:[
+    {id:window,kind:'CustomGlassBlock',solid:true,light:0,render:'MODEL'},
+    {id:slope,defaults:{type:'bottom',facing:'north',solid:'false'}},{id:cover}
+  ]};
+  const settings={...policy,supported:[window,slope,cover]};
+  const result=combine(catalog,profile,settings);
+  const frame=result.detail(result.blocks.find(b=>b.id===slope));
+  assert.deepEqual(frame.defaults,{facing:'north'});
+  assert.deepEqual(frame.properties.half,['bottom','top']);
+  assert.deepEqual(frame.properties.camo,['oak_planks']);
+  const guide=await designGuide(catalog,profile,settings,'窗');
+  const samples=guide.palette.flatMap(m=>m.samples);
+  const pane=samples.find(b=>b.id===window);
+  assert.equal(pane.kind,'CustomGlassBlock');
+  assert.equal(pane.light,0);
+  assert.equal(pane.solid,true);
+  assert.match(pane.usage,/不能通行/);
+  assert.equal(samples.find(b=>b.id===slope).model,undefined);
+  assert.match(guide.evidence,/碰撞/);
+});
+test('curved eaves suggest paired tiles and half slopes within the player policy',async()=>{
+  const tiles=['yuushya:gray_tile_lower','yuushya:gray_tile_upper'];
+  const ramps=['framedblocks:framed_slope_slab','framedblocks:framed_elevated_slope_slab'];
+  const supported=['minecraft:oak_planks','yuushya:gray_tile','framedblocks:framed_panel','framedblocks:framed_slope',...tiles,...ramps];
+  const assets={mods:[],blocks:supported.map(id=>({id}))};
+  const guide=await designGuide(assets,null,{...policy,supported},'圆润的唐破风屋顶');
+  const from=mod=>guide.palette.find(m=>m.mod===mod).samples;
+  for(const id of tiles)assert.ok(from('yuushya').slice(0,2).some(b=>b.id===id&&b.properties.pos.includes('right')));
+  for(const id of ramps)assert.ok(from('framedblocks').some(b=>b.id===id&&b.usage.includes('半坡')));
 });

@@ -366,9 +366,10 @@ final class Edit {
     private BlockState parse(String name) {
         if (name.length() > 128) throw new IllegalArgumentException("State too long");
         boolean furniture = ModDetails.furniture(name);
+        boolean tile = ModDetails.tile(name);
         boolean frame = name.startsWith("framedblocks:");
         boolean decoration = DECORATION.contains(name) || Registered.cubes.contains(name);
-        if (!decoration && !furniture && !frame && !ALLOWED.matcher(name.split("\\[", 2)[0]).matches()) {
+        if (!decoration && !furniture && !tile && !frame && !ALLOWED.matcher(name.split("\\[", 2)[0]).matches()) {
             throw new IllegalArgumentException("Protected or unsupported material: " + name);
         }
         try {
@@ -376,7 +377,8 @@ final class Edit {
             BlockState state = BlockStateParser.parseForBlock(level.registryAccess().lookupOrThrow(Registries.BLOCK),
                     reader, false).blockState();
             if (reader.canRead() || state.hasBlockEntity() != frame || !state.getFluidState().isEmpty()
-                    || ((furniture || frame) && state.isRandomlyTicking())
+                    || ((furniture || frame || tile) && state.isRandomlyTicking())
+                    || (tile && !Region.describe(state).equals(name))
                     || (decoration && (!state.getProperties().isEmpty() || state.isRandomlyTicking()))
                     || (state.getBlock() instanceof LeavesBlock && !state.getValue(LeavesBlock.PERSISTENT))) {
                 throw new IllegalArgumentException("Forbidden state: " + name);
@@ -389,7 +391,10 @@ final class Edit {
 
     private boolean write(BlockPos pos, BlockState next, BlockState previous, boolean forward) {
         if (!level.setBlock(pos, next, FLAGS)) return false;
-        if (!next.hasBlockEntity()) return level.getBlockState(pos) == next;
+        if (!next.hasBlockEntity()) {
+            var actual = level.getBlockState(pos);
+            return actual == next || (ModDetails.tileConnection(next, actual) && level.getBlockEntity(pos) == null);
+        }
         try {
             frames.get(pos).apply(level, pos);
             return true;
@@ -419,8 +424,13 @@ final class Edit {
     }
 
     private void checkCurrent(BlockPos pos, BlockState expected) {
+        checkCurrent(pos, expected, undo);
+    }
+
+    private void checkCurrent(BlockPos pos, BlockState expected, boolean reversing) {
         if (!level.hasChunkAt(pos)) throw new IllegalStateException("Chunk unloaded at " + pos.toShortString());
         BlockState actual = level.getBlockState(pos);
+        if (reversing && actual != expected && ModDetails.tileConnection(expected, actual) && level.getBlockEntity(pos) == null) return;
         if ((undo || failure != null) && actual != expected && panelConnection(pos, expected, actual)) return;
         if (expected.hasBlockEntity() && actual.is(expected.getBlock()) && frames.containsKey(pos)
                 && frames.get(pos).wire().equals(ModDetails.read(level, pos, actual))) return;
@@ -461,7 +471,7 @@ final class Edit {
         while (applied > 0 && limit-- > 0) {
             Change change = changes.get(--applied);
             try {
-                checkCurrent(change.pos(), change.after());
+                checkCurrent(change.pos(), change.after(), true);
                 if (change.before().isAir()) checkFooting(change.pos());
                 if (!write(change.pos(), change.before(), change.after(), false)) {
                     skipped++;

@@ -20,6 +20,11 @@ const furniture={facing:stairs.facing};
 const panel={camo:camoMaterials,facing:stairs.facing};
 const slope={...panel,half:stairs.half};
 const modSchemas=new Map([['framedblocks:framed_panel',panel],['framedblocks:framed_slope',slope]]);
+modSchemas.set('framedblocks:framed_slope_slab',{...slope,top_half:bool});
+modSchemas.set('framedblocks:framed_elevated_slope_slab',slope);
+modSchemas.set('framedblocks:framed_layered_cube',{camo:camoMaterials,facing:[...stairs.facing,'up','down'],layers:['1','2','3','4','5','6','7','8']});
+for(const height of ['lower','upper'])modSchemas.set('yuushya:gray_tile_'+height,
+  {facing:stairs.facing,form:['0'],pos:['middle','none','left','right'],waterlogged:dry});
 for(const wood of ['oak','spruce','dark_oak'])for(const piece of ['chair','table','bench'])
   modSchemas.set('another_furniture:'+wood+'_'+piece,furniture);
 const schemas=new Map(Object.entries({

@@ -70,6 +70,14 @@ input[type=range]{accent-color:var(--green);width:clamp(100px,22vw,310px)}
 output{min-width:42px;text-align:center;font-variant-numeric:tabular-nums}
 footer{font-size:12px;flex-wrap:wrap;gap:6px}
 #inspect{overflow-wrap:anywhere}
+#textureStatus{color:var(--green);font-variant-numeric:tabular-nums}
+#textureStatus.warning{color:#93510a}
+#activity{font-size:13px;color:var(--green);pointer-events:none}
+body>#activity{position:fixed;bottom:max(86px,12dvh);left:50%;transform:translateX(-50%);z-index:3;width:min(390px,92vw);background:#fffffff7;border:1px solid var(--line);border-radius:14px;padding:13px 17px;box-shadow:0 4px 20px #14382b21}
+body:not(:has(main:not([hidden])))>#activity{top:50%;bottom:auto;transform:translate(-50%,-50%)}
+#activity>div{display:flex;align-items:baseline;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;overflow-wrap:anywhere}
+#activityValue{font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px}
+#activityBar{display:block;width:100%;height:10px;margin-top:7px;accent-color:var(--green)}
 .catalog{display:grid;grid-template-columns:minmax(160px,22%) 1fr;background:white;border:1px solid var(--line);border-radius:16px;overflow:hidden;min-height:55vh}
 aside,.list{padding:19px;min-width:0}
 aside{background:#fbfcfb;border-right:1px solid var(--line)}
@@ -240,4 +248,8 @@ aside{background:#fbfcfb;border-right:1px solid var(--line)}
   .catalog{grid-template-columns:1fr}
   aside{border-right:0;border-bottom:1px solid var(--line);max-height:220px;overflow:auto}
   footer span:last-child{display:none}
+}
+@media(max-width:360px){
+  #workspace{gap:6px;padding-block:8px}
+  #metrics,.row,#lockStatus{font-size:12px}
 }
