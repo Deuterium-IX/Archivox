@@ -1,10 +1,10 @@
 # Archivox Map · 本地 Codex MCP
 
-## 最小使用流程
-
-1. 在 Minecraft 里用 WorldEdit 木斧左击、右击两个对角。当前要求在线 OP、同一维度和完整的长方体。上限为 128 个已加载区块和 2,097,152 格。
-2. 在 Codex 里说“读取我的选区”。工具 read_selection 返回玩家、维度、边界、方块数量、版本和本地 JSON 路径。无需启动 Web。
-3. 需要看立体效果时，Codex 调用 show_map 并打开返回的 [本机地址](http://127.0.0.1:18780/)。这个入口只提供现场模型，页面不接收施工和反馈。Web 在用户的 Node 进程里运行，与 Minecraft 模组分离。不再访问约 10 分钟后退出。已打开的页面会继续刷新。
+1. 进入装有新版桥接的服务器，在游戏内执行 `/axmap pair`。在本机 Web 填入 120 秒内有效的一次性配对码。ID 留空可自动识别，也可以手填核对。配对绑定玩家 UUID，凭据有效期 7 天，`/axmap revoke` 撤销授权。
+2. 输入 `/axmap wand` 开启选区模式，手持木斧左、右击同一维度的两个对角。再次执行关闭。普通玩家可以使用。在线时，本人的实时范围和方块每隔几秒刷新。
+3. 在 Codex 里说“读取我的选区”。`read_selection` 返回当前模式、作者、维度、边界、数量、版本和本机 JSON 路径，无需启动 Web。需要看模型时调用 `show_map` 打开[本机工作台](http://127.0.0.1:18780/)，或执行 `pnpm serve:web` 复用同一地址。无人访问约十分钟后自动退出。
+4. 在实时页保存时填写名称和 1 到 8 级目录，例如「湖山堡 / 城镇 / 水岸」。保存会向同服已配对用户公开作者、范围、维度、时间和保存时扫描的方块状态。备份世界时保留 `archivox-selections` 目录。
+5. 在「选区库」展开目录打开共享快照。Web 和 MCP 同步切换。快照固定不变，不会修改玩家的木斧选区。点击「回到我的实时选区」恢复跟随。设计意见在 Codex 中提出。
 
 ## 安装与配置
 
@@ -21,9 +21,6 @@ node packages/live-agent/map-config.mjs local auto
 {"server":"local","player":""}
 ```
 
-- server 使用 local 自动连接同一用户运行的 alpine.mjs 或 pack.mjs 测试会话。测试适配器只转发玩家和已选区域的读取请求，管理凭据留在启动进程。山湖摄影服固定为 AxCamera。
-- 自定义 server 填桥接服务的 HTTPS 源地址或本地转发地址，如 http://127.0.0.1:18765。游戏端口 25565 不能代替桥接服务。现有 Java 桥接只监听回环，远程使用需通过已授权的本地隧道或受保护的 HTTPS 网关。由用户在本地安全环境提供 ARCHIVOX_MAP_ORIGIN（与规范化后的源地址完全一致，不含末尾斜杠）和 ARCHIVOX_MAP_TOKEN，重新启动 Codex 使进程继承。凭据不得写入聊天、URL、仓库或上述 JSON。切换源不会把旧凭据自动发给其他地址。
-- player 留空时，服务器只有一个在线玩家才自动识别。多人配合时填具体游戏名，例如 Builder2。此字段选择要跟随的角色，不承担登录认证。切换 ID 仍需对应玩家在线且符合服务器权限要求。
-- 例如由 Codex 执行 `node packages/live-agent/map-config.mjs http://127.0.0.1:18765 Builder2`。恢复自动选择使用 `node packages/live-agent/map-config.mjs local auto`。
-- 读取时复查选区，Web 活跃时约每 1.2 秒检查选区，每 3 至 5 秒复查方块。耗时取决于范围和负载。同步暂停时已打开的页面保留上次画面。显示为简化的三维方块模型。
-- 测试 `node --test packages/live-agent/map-mcp.test.mjs studio-web/*.test.mjs`。历史工程开发入口为 pnpm serve:web，与 MCP 预览共用端口，不同时启动。
+- `local` 使用本机测试服发布的桥接地址。远程服务器填地图服务 HTTPS 源地址或本地隧道地址，不能用游戏端口代替。由管理员仅转发 /map/ 接口，保留管理接口在回环地址。多人服应启用可靠的玩家身份验证，离线模式只用于隔离测试。
+- 例子为 `node packages/live-agent/map-config.mjs https://map.example.org Builder2`。限定 ID 后只能配对对应账号。恢复自动识别可将 Builder2 改为 auto。配对数据保存在本机 Codex 配置目录，Windows 下使用当前用户 DPAPI 保护凭据。不要把配对码或凭据发给其他人。
+- 测试用 `node --test packages/live-agent/map-mcp.test.mjs studio-web/*.test.mjs`。

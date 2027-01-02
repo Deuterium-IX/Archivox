@@ -31,6 +31,12 @@ final class Players {
         if (!Wishes.allowed(player.createCommandSourceStack())) {
             throw new IllegalArgumentException("WorldEdit selection requires an online operator");
         }
+        return selection(player);
+    }
+
+    // Caller supplies the authenticated player, never an untrusted player name.
+    static Map<String, Object> selection(ServerPlayer player) {
+        String dimension = player.level().dimension().location().toString();
         try {
             // Resolve against the current player world, never a stale selection from another dimension.
             Object actor = Class.forName(WE + "neoforge.NeoForgeAdapter")

@@ -12,7 +12,7 @@ export async function dispatch(ctx){
     delete globalThis[key];
     if(task.mapSession==='start'){
       const {attachSession}=await import('./map-session.mjs');
-      globalThis[key]=await attachSession(request,'AxCamera');
+      globalThis[key]=await attachSession();
     }
     return;
   }

@@ -32,7 +32,7 @@ try{
   }
   for(const line of ['gamerule randomTickSpeed 0','gamerule doMobSpawning false','gamerule doWeatherCycle false','gamerule doDaylightCycle false','time set 2200','weather clear','forceload add -224 -192 31 63'])send(line);
   const {attachSession}=await import('./map-session.mjs');
-  globalThis[Symbol.for('archivox.map.session')]=await attachSession(request,'AxCamera');
+  globalThis[Symbol.for('archivox.map.session')]=await attachSession();
   console.log('ALPINE_READY');
   while(server.exitCode===null){
     const path=join(cwd,'task.json');

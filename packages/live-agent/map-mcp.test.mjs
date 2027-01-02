@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {settings,connection,scope} from './map-config.mjs';
+import {settings,scope} from './map-config.mjs';
 import {createServer} from 'node:http';
 import {randomBytes} from 'node:crypto';
+import {personal} from './personal-map.mjs';
 import {once} from 'node:events';
 import {spawn} from 'node:child_process';
 import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
@@ -15,7 +16,7 @@ test('map configuration isolates servers and players, refuses unsafe endpoints',
   for(const server of ['http://map.example.com','http://localhost.evil:77','https://secret@map.example.com','https://map.example.com/?t=x','file:///'])assert.throws(()=>settings({server}));
   assert.throws(()=>settings({player:'@a'}));
   assert.notEqual(scope(settings()),scope(settings({player:'Friend'})));
-  await assert.rejects(connection(settings())('build',{}),/Read only/);
+
 });
 test('local Codex stdio tool can follow an explicit player on a configured bridge',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'archivox-map-test-'));
@@ -23,18 +24,27 @@ test('local Codex stdio tool can follow an explicit player on a configured bridg
   const token=randomBytes(20).toString('hex'),calls=[];
   const box={dimension:'minecraft:overworld',min:[0,60,0],max:[5,65,5]};
   const server=createServer(async(req,res)=>{
-    if(req.headers.authorization!=='Bearer '+token)return res.writeHead(403).end();
     let text='';for await(const part of req)text+=part;
     const body=JSON.parse(text);calls.push(req.url);
-    if(req.url==='/scan')assert.deepEqual(body,box);else assert.equal(body.player,'Builder2');
-    res.end(JSON.stringify(req.url==='/scan'?{blocks:[[1,61,2,'minecraft:stone']]}:req.url==='/player'?{player:'Builder2',dimension:box.dimension}:box));
+    const identity={player:'Builder2',uuid:'test-uuid'};
+    if(req.url==='/map/pair'){
+      assert.equal(body.player,'Builder2');
+      return res.end(JSON.stringify({...identity,token}));
+    }
+    if(req.headers.authorization!=='Bearer '+token)return res.writeHead(401).end('{}');
+    assert.deepEqual(body,{});
+    res.end(JSON.stringify(req.url==='/map/scan'?{...box,blocks:[[1,61,2,'minecraft:stone']]}:{...identity,...box}));
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(()=>server.close());
   const address='http://127.0.0.1:'+server.address().port;
   await writeFile(join(dir,'archivox-map.json'),JSON.stringify({server:address,player:'Builder2'}));
+  const client=await personal({server:address,player:'Builder2'},{home:dir});
+  assert.equal(client.status().paired,false);
+  await client.operation('pair',{code:'123456abcdef'});
+  await client.tick();calls.length=0;
   const child=spawn(process.execPath,[join(import.meta.dirname,'map-mcp.mjs')],{cwd:dir,windowsHide:true,
-    env:{...process.env,CODEX_HOME:dir,ARCHIVOX_HOME:dir,ARCHIVOX_MAP_ORIGIN:address,ARCHIVOX_MAP_TOKEN:token}});
+    env:{...process.env,CODEX_HOME:dir,ARCHIVOX_HOME:dir}});
   let out='';child.stdout.on('data',part=>out+=part);
   child.stdin.end([['tools/list',{}],['tools/call',{name:'read_selection'}]].map(([method,params],id)=>JSON.stringify({id,method,params,jsonrpc:'2.0'})).join('\n')+'\n');
   const [code]=await once(child,'close');assert.equal(code,0);
@@ -44,5 +54,48 @@ test('local Codex stdio tool can follow an explicit player on a configured bridg
   const reply=JSON.parse(read.content[0].text);
   assert.equal(reply.player,'Builder2');
   assert.equal(reply.count,1);assert.equal(JSON.parse(await readFile(reply.path)).blocks.length,1);
-  assert.deepEqual(calls,['/player','/selection','/player','/selection','/scan','/player','/selection']);
+  assert.deepEqual(calls,['/map/live','/map/scan','/map/live']);
+});
+test('private live map, shared static snapshot, return to live, player isolation',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'ax-private-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const server='http://127.0.0.1:18765';
+  const box={min:[0,0,0],max:[3,4,5],dimension:'minecraft:overworld'};
+  let live='stone',saved,missing=false;
+  const call=async(origin,route,body,token)=>{
+    if(route==='pair')return {uuid:'abc',player:'A',token:'local-test'};
+    assert.equal(token,'local-test');
+    if(route==='list')return {items:[saved.info]};
+    if(route==='save'){
+      assert.deepEqual(body.path,['村庄','港口']);
+      saved={info:{...body,ownerName:'B',id:'01234567-0000-4000-8000-000000000001'},state:live};
+      return saved.info;
+    }
+    if(missing&&body.id)throw Error('Unavailable');
+    if(route==='live')return body.id?saved.info:{...box,uuid:'abc',player:'A'};
+    if(route==='scan')return {...box,blocks:[[1,1,1,'minecraft:'+(body.id?saved.state:live)]]};
+    throw Error('Unsupported request');
+  };
+  const open=player=>personal({server,player},{home:dir,call});
+  const f=await open('A');
+  await f.operation('pair',{code:'012345abcdef'});await f.tick();
+  const revision=f.status().revision;
+  await assert.rejects(f.operation('save',{revision:'old'}));
+  const row=await f.operation('save',{revision,name:'码头',path:['村庄','港口']});
+  live='sand';
+  await f.operation('switch',{id:row.id});await f.tick();
+  assert.equal(f.get('source').blocks[0][3],'minecraft:stone');
+  assert.equal(f.get('source').mode,'snapshot');
+  await assert.rejects(f.operation('save',{revision:f.status().revision}));
+  const other=await open('B');
+  await assert.rejects(other.operation('library'));
+  missing=true;
+  const unavailable=await open('A');await unavailable.tick();
+  assert.equal(unavailable.status().active.id,row.id);
+  assert.equal(unavailable.get('source'),null);
+  missing=false;
+  const mcp=await open('A');await mcp.tick();
+  assert.equal(mcp.get('source').mode,'snapshot');
+  await mcp.operation('switch',{id:null});await mcp.tick();
+  assert.equal(mcp.get('source').blocks[0][3],'minecraft:sand');
 });

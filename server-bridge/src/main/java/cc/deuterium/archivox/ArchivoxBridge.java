@@ -38,11 +38,13 @@ public final class ArchivoxBridge {
     private volatile boolean stopping;
     private volatile Job active;
     private final Wishes wishes = new Wishes();
+    private final MapAccess maps = new MapAccess();
 
     public ArchivoxBridge() {
         NeoForge.EVENT_BUS.addListener(wishes::register);
         NeoForge.EVENT_BUS.addListener(this::registerControl);
         NeoForge.EVENT_BUS.addListener(wishes::logout);
+        maps.register();
         NeoForge.EVENT_BUS.addListener(this::start);
         NeoForge.EVENT_BUS.addListener(this::tick);
         NeoForge.EVENT_BUS.addListener(this::stop);
@@ -98,7 +100,10 @@ public final class ArchivoxBridge {
     private void handle(HttpExchange exchange, byte[] expected) throws IOException {
         try (exchange) {
             String auth = exchange.getRequestHeaders().getFirst("Authorization");
-            if (auth == null || !MessageDigest.isEqual(expected, auth.getBytes(StandardCharsets.UTF_8))) {
+            String path = exchange.getRequestURI().getPath();
+            boolean personal = MapAccess.ROUTES.contains(path);
+            if (personal) exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            if (!personal && (auth == null || !MessageDigest.isEqual(expected, auth.getBytes(StandardCharsets.UTF_8)))) {
                 respond(exchange, 401, Map.of("error", "Unauthorized"));
                 return;
             }
@@ -106,9 +111,10 @@ public final class ArchivoxBridge {
                 respond(exchange, 405, Map.of("error", "POST required"));
                 return;
             }
-            byte[] bytes = exchange.getRequestBody().readNBytes(MAX_BYTES + 1);
-            if (bytes.length > MAX_BYTES) {
-                respond(exchange, 413, Map.of("error", "Request exceeds 32 MiB"));
+            int limit = personal ? 8192 : MAX_BYTES;
+            byte[] bytes = exchange.getRequestBody().readNBytes(limit + 1);
+            if (bytes.length > limit) {
+                respond(exchange, 413, Map.of("error", "Request too large"));
                 return;
             }
             JsonObject request;
@@ -126,15 +132,29 @@ public final class ArchivoxBridge {
                 }
                 return;
             }
-            Job job = new Job(exchange.getRequestURI().getPath(), request);
+            Job job = new Job(path, request);
+            if (personal) job.personal = maps.new Request(path, request, auth);
             active = job;
             if (stopping) return;
             try {
-                respond(exchange, 200, job.done.get());
+                Object result = job.done.get();
+                if (result instanceof MapAccess.Storage operation) {
+                    try {
+                        result = operation.run();
+                    } catch (IllegalArgumentException | IllegalStateException ex) {
+                        respond(exchange, 409, Map.of("error", String.valueOf(ex.getMessage())));
+                        return;
+                    } catch (IOException ex) {
+                        respond(exchange, 500, Map.of("error", "Map storage unavailable"));
+                        return;
+                    }
+                }
+                respond(exchange, 200, result);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             } catch (ExecutionException ex) {
-                respond(exchange, 409, Map.of("error", String.valueOf(ex.getCause().getMessage())));
+                int status = ex.getCause() instanceof SecurityException ? 401 : 409;
+                respond(exchange, status, Map.of("error", String.valueOf(ex.getCause().getMessage())));
             } finally {
                 active = null;
             }
@@ -187,6 +207,7 @@ public final class ArchivoxBridge {
         final JsonObject request;
         final CompletableFuture<Object> done = new CompletableFuture<>();
         Region.Scan scan;
+        MapAccess.Request personal;
         ProtectedBoxes protectedBoxes;
         Edit edit;
 
@@ -196,6 +217,7 @@ public final class ArchivoxBridge {
         }
 
         Object advance(MinecraftServer server, Wishes wishes) throws Exception {
+            if (personal != null) return personal.advance(server);
             return switch (path) {
                 case "/poll" -> wishes.poll(server);
                 case "/palette" -> Map.of("installed", Edit.installedDecorations(), "details", ModDetails.installed());

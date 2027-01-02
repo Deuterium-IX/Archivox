@@ -2,7 +2,7 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {mapRequest} from './map-session.mjs';
+
 
 const home=process.env.CODEX_HOME||join(homedir(),'.codex');
 export const file=join(home,'archivox-map.json');
@@ -21,24 +21,6 @@ export function settings({server='local',player=''}={}){
 export async function config(){
   try{return settings(JSON.parse(await readFile(file,'utf8')))}
   catch(e){if(e.code==='ENOENT')return settings();throw Error('请检查本机 archivox-map.json 的服务器地址与玩家 ID')}
-}
-export function connection({server,player}){
-  return async(route,data)=>{
-    if(!['player','selection','scan'].includes(route))throw Error('Read only');
-    let result;
-    if(server==='local')result=await mapRequest(route,player?{...data,player}:data);
-    else {
-      const token=process.env.ARCHIVOX_MAP_TOKEN;
-      if(!token||token.length<16||process.env.ARCHIVOX_MAP_ORIGIN!==server)throw Error('credential');
-      const r=await fetch(server+'/'+route,{method:'POST',redirect:'error',signal:AbortSignal.timeout(45000),
-        headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(data)});
-      const body=await r.json();
-      if(!r.ok||body.error)throw Error(body.error||'Map unavailable');
-      result=body;
-    }
-    if(route==='player'&&player&&result.player.toLowerCase()!==player.toLowerCase())throw Error('Player is offline');
-    return result;
-  };
 }
 export const scope=cfg=>createHash('sha256').update(JSON.stringify(cfg)).digest('hex').slice(0,20);
 if(import.meta.main){

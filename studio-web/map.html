@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Archivox · 选区地图</title>
+<link rel="stylesheet" href="/map.css">
+<script type="importmap" nonce="NONCE">{"imports":{"three":"/three.module.js"}}</script>
+<script type="module" src="/map.js"></script>
+</head><body>
+<header>
+  <strong><svg width="29" height="32" viewBox="0 0 30 32" aria-hidden="true"><path fill="#7ebfaa" d="M15 0 29 7 15 14 1 7Z"/><path fill="#207362" d="M1 10 14 17V32L1 25Z"/><path fill="#12473e" d="M16 17 29 10V25L16 32Z"/></svg>Archivox</strong>
+  <nav hidden><button id="viewTab" class="on">三维选区</button><button id="libraryTab">选区库</button></nav>
+  <button id="account" hidden><span id="player"></span>换号</button>
+</header>
+<main id="welcome">
+  <section class="card">
+    <small>DEUTERIUM IX</small>
+    <h1>连接游戏角色</h1>
+    <p>进入服务器，在聊天框输入 <code>/axmap pair</code>，获取仅自己可见的一次性配对码。</p>
+    <form id="pairForm" autocomplete="off">
+      <label>游戏名（选填）<input name="player" placeholder="留空将识别配对角色" maxlength="16" spellcheck="false"></label>
+      <label>一次性配对码<input required name="code" placeholder="12 位配对码" type="password" pattern="[0-9A-Fa-f]{12}" maxlength="12" autocomplete="off"></label>
+      <p role="alert" class="error"></p>
+      <div class="actions"><button type="button" id="cancelPair" hidden>取消</button><button class="primary">配对并进入</button></div>
+    </form>
+  </section>
+</main>
+<main id="workspace" hidden>
+  <section class="source">
+    <div><div class="row"><span id="badge"></span><span id="sourceInfo"></span></div>
+      <h1 id="title"></h1><div id="metrics"></div>
+    </div>
+    <button id="back" hidden>回到我的实时选区</button>
+    <button id="save" class="primary" disabled>保存并共享</button>
+  </section>
+  <section id="stage">
+    <div id="canvas" hidden></div>
+    <div id="empty"><div>
+      <svg width="140" height="108" viewBox="0 0 140 108" aria-hidden="true">
+        <path d="M6 71 70 39 134 71 70 103Z" fill="#bdcfc6" opacity=".6"/>
+        <path d="M14 59 70 31 126 59 70 87Z" fill="#9ec9a1"/>
+        <path d="M14 59 70 87V95L14 67Z" fill="#8e7b60"/><path d="M70 87 126 59V67L70 95Z" fill="#736348"/>
+        <path d="M14 59V31L70 3 126 31V59M14 31 70 59 126 31M70 59V87" stroke="#206653" stroke-width="1.5" stroke-dasharray="4 3" fill="none"/>
+        <path d="M34 49 70 31 106 49 70 67Z" fill="#75ac86"/>
+        <path d="M34 49 70 67V74L34 56Z" fill="#628b69"/><path d="M70 67 106 49V56L70 74Z" fill="#427560"/>
+      </svg>
+      <h2 id="status"></h2><p id="guide">在游戏内输入 <code>/axmap wand</code>，用木斧选择两个对角点。</p>
+    </div></div>
+    <div class="tools" hidden>
+      <div class="group"><button data-view="home" class="on">透视</button><button data-view="front">正面</button><button data-view="top">俯视</button><button data-view="inside">室内</button></div>
+      <button id="light">切换夜景</button>
+    </div>
+    <div class="cut" hidden>
+      <select aria-label="剖切方向" id="axis"><option value="1">水平 Y</option><option value="0">纵剖 X</option><option value="2">横剖 Z</option></select>
+      <input type="range" aria-label="剖切位置" id="height"><output id="level"></output><button id="reset">复位</button>
+    </div>
+  </section>
+  <footer><span id="inspect">点击方块查看材质</span><span>拖动旋转 · 右键平移 · 滚轮缩放</span></footer>
+</main>
+<main id="library" hidden>
+  <div class="source"><div><h1>选区库</h1><span id="current"></span></div><button id="libraryBack">回到我的实时选区</button></div>
+  <p>打开共享快照后，网页与 MCP 一起切换。快照保留保存时的方块，不随游戏更新。</p>
+  <section class="catalog">
+    <aside><h2>共享目录</h2><div id="tree"></div></aside>
+    <section class="list"><h2 id="folder"></h2><div class="entry headings"><span>名称</span><span>作者</span><span>保存时间</span><span>尺寸</span></div><div id="items"></div></section>
+  </section>
+</main>
+<dialog id="saveDialog">
+  <form id="saveForm">
+    <h2>保存共享快照</h2>
+    <p>此刻的选区将作为静态快照，向所有已配对用户公开。后续实时变化仍仅自己可见。</p>
+    <label>选区名称<input name="name" required maxlength="64" placeholder="例如，山间车站"></label>
+    <label>共享目录<input name="path" required list="paths" placeholder="例如，公共建筑 / 车站"><datalist id="paths"></datalist></label>
+    <p>用 / 分隔 1–8 级目录，每级最多 32 字。</p>
+    <p role="alert" class="error"></p>
+    <div class="actions"><button type="button" id="cancelSave">取消</button><button class="primary">确认共享</button></div>
+  </form>
+</dialog>
+<div id="toast" hidden role="status"></div>
+</body></html>

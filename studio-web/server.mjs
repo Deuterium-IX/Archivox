@@ -8,7 +8,7 @@ import {randomBytes} from 'node:crypto';
 const home=import.meta.dirname;
 const three=join(home,'../apps/studio/node_modules/three');
 const gallery={v1:join(home,'../../gallery'),v2:join(home,'../../gallery-v2')};
-const files=new Map(['index.html','ui.js','scene.js','style.css'].map(file=>['/'+file,join(home,file)]));
+const files=new Map(['index.html','ui.js','scene.js','style.css','map.html','map.js','map.css'].map(file=>['/'+file,join(home,file)]));
 files.set('/three.module.js',join(three,'build/three.module.js'));
 files.set('/three.core.js',join(three,'build/three.core.js'));
 files.set('/orbit.js',join(three,'examples/jsm/controls/OrbitControls.js'));
@@ -44,6 +44,18 @@ async function handle(req,res){
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'nonce-"+nonce+"'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
   if(req.headers.host!==authority||req.headers.origin&&req.headers.origin!=='http://'+authority)return send(403,{error:'仅允许本机工作台访问'});
   const path=req.url.split('?')[0];
+  if(mapOnly&&feed.operation){
+    if(path==='/library'&&req.method==='GET'){
+      try{return send(200,await feed.operation('library'))}catch(e){return send(400,{error:e.message})}
+    }
+    if(req.method==='POST'&&['/pair','/switch','/save'].includes(path)){
+      if(req.headers.origin!=='http://'+authority||req.headers['x-archivox']!=='map'||req.headers['content-type']?.split(';')[0]!=='application/json')return send(403,{error:'请使用本机网页'});
+      let body='';req.setEncoding('utf8');
+      for await(const chunk of req){body+=chunk;if(body.length>4096)return send(413,{error:'输入过长'})}
+      try{return send(200,await feed.operation(path.slice(1),JSON.parse(body)))}
+      catch(e){return send(400,{error:e instanceof SyntaxError?'请求格式错误':e.message})}
+    }
+  }
   if(req.method!=='GET'&&req.method!=='HEAD')return send(405,{});
   if(path==='/sync')return send(200,feed.status());
   const live=/^\/(source|proposal)\/site\.json$/.exec(path);
@@ -53,7 +65,7 @@ async function handle(req,res){
   }
   if(mapOnly){
     if(path==='/catalog')return send(200,{});
-    if(!files.has(path)&&path!=='/')return send(404,{});
+    if(['/index.html','/ui.js','/style.css'].includes(path)||!files.has(path)&&path!=='/')return send(404,{});
   }
   if(path==='/catalog')return send(200,{...await catalog(),v1:await describe(gallery.v1),v2:await describe(gallery.v2)});
   const layer=/^\/(land|estate|draft|roads)\/site\.json$/.exec(path);
@@ -62,7 +74,7 @@ async function handle(req,res){
     const png=await readFile(join(home,'../../alpine',path.slice(1)));
     res.writeHead(200,{'Content-Type':'image/png'});return res.end(png);
   }
-  let file=files.get(path==='/'?'/index.html':path);
+  let file=files.get(path==='/'?(mapOnly?'/map.html':'/index.html'):path);
   const media=/^\/(v1|v2)\/(site\.json|vienna\.jpg|(?:[a-z0-9-]+|render\/[a-z-]+)\.png|[a-f0-9-]{36}\.schem)$/.exec(path);
   if(media){
     const [,key,name]=media;

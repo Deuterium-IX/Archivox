@@ -10,7 +10,7 @@
 node packages/live-agent/pack.mjs ../dx-server
 ```
 
-本地游戏地址由 dx-server/server.properties 决定。工作台绑定 http://127.0.0.1:18780/ ，只读展示现场，不要代理到公网。使用本人有权限的在线 OP 角色和 WorldEdit 7.3.8 木斧，在同一维度左击、右击对角，包含地表、入口外净空和足够高度。可用 WorldEdit 的 //expand 100 up 增加上方范围。预览只发给申请人，复杂项目的游戏投影可能被抽样。现场页另外支持全量预览。
+本地游戏地址由 dx-server/server.properties 决定。普通玩家可通过 [本机选区工作台](studio-web/README.md) 配对、使用木斧和共享静态快照。原施工流程用在线 OP 角色和 WorldEdit 7.3.8 选择区域，包含地表、入口外净空和足够高度。可用 WorldEdit 的 //expand 100 up 增加上方范围。
 
 ```text
 /wish we 研究 依山傍水设计一栋木结构民居，主入口望向河面

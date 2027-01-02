@@ -2,33 +2,38 @@ import {createInterface} from 'node:readline';
 import {spawn} from 'node:child_process';
 import {join,resolve} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
-import {config,connection,scope,file} from './map-config.mjs';
-import {follower} from '../../studio-web/follow.mjs';
+import {config,scope} from './map-config.mjs';
+import {personal} from './personal-map.mjs';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
 
 const root=resolve(import.meta.dirname,'../..');
 const url='http://127.0.0.1:18780/';
 const tools=[
-  ['read_selection','Import the current online Minecraft player’s WorldEdit cuboid as a local block model. Does not start a web server.'],
+  ['read_selection','Read my private live cuboid or the static snapshot selected in my local viewer. Does not start a web server.'],
   ['show_map','When a visual preview is useful, start or reuse the local live map viewer and return the URL. No game edits.']
 ].map(([name,description])=>({name,description,annotations:{readOnlyHint:name==='read_selection',destructiveHint:false,idempotentHint:true},inputSchema:{type:'object',properties:{},additionalProperties:false}}));
-function feedFor(cfg){
-  const dir=join(process.env.ARCHIVOX_HOME||join(root,'.archivox-live'),'maps',scope(cfg),String(process.pid));
-  return {dir,feed:follower({call:connection(cfg),player:cfg.player,dir,scope:scope(cfg)})};
-}
 async function host(){
   const {startStudio}=await import('../../studio-web/server.mjs');
-  let feed,key,stamp=Date.now(),timer;
+  let feed,key,stamp=Date.now(),timer,refreshing=false;
   async function refresh(){
+    if(refreshing)return;
+    refreshing=true;
     try{
       const cfg=await config();
-      if(scope(cfg)!==key){feed?.close();key=scope(cfg);feed=feedFor(cfg).feed;feed.start()}
+      if(scope(cfg)!==key){
+        feed?.close();feed=null;
+        feed=await personal(cfg);key=scope(cfg);feed.start();
+      }
     }catch{feed?.close();feed=null;key=null}
+    finally{refreshing=false}
   }
   await refresh();
   const server=await startStudio({mapOnly:true,feed:{
     start(){timer=setInterval(refresh,2500)},
     close(){clearInterval(timer);feed?.close()},
     get:k=>feed?.get(k),
+    operation:(route,args)=>{if(!feed)throw Error('请检查本地服务器配置');return feed.operation(route,args)},
     status(){stamp=Date.now();return {...(feed?.status()||{message:'检查本地插件配置'}),viewer:'archivox-map',scope:key}}
   }});
   setInterval(()=>{if(Date.now()-stamp>600000)server.close()},30000).unref();
@@ -58,12 +63,16 @@ async function invoke({name,arguments:args={}}){
   const cfg=await config();
   if(name==='show_map')return show(cfg);
   if(name!=='read_selection')throw Error('Unknown tool');
-  const {feed,dir}=feedFor(cfg);
-  await feed.tick();await wait(450);await feed.tick();
+  const dir=join(process.env.ARCHIVOX_HOME||join(root,'.archivox-live'),'maps',scope(cfg),randomUUID());
+  let feed;
+  try{feed=await personal(cfg)}catch{throw Error('请检查地图服务连接')}
+  await feed.tick();
   const data=feed.get('source');
-  if(!data)throw Error(feed.status().message+' · '+file);
+  if(!data)throw Error(feed.status().message+'，请打开本机地图预览');
+  await mkdir(dir,{recursive:true,mode:0o700});
   const {blocks,...summary}=data;
   const path=join(dir,'selection.json');
+  await writeFile(path,JSON.stringify(data),{mode:0o600});
   return {...summary,count:blocks.length,size:data.max.map((x,i)=>x-data.min[i]+1),path};
 }
 async function serve(){
@@ -87,4 +96,4 @@ async function serve(){
     }catch{send({id,error:{code:-32700,message:'Parse error'}})}
   }
 }
-if(process.argv.includes('--viewer'))await host();else await serve();
+if(process.argv.includes('--viewer'))await host();else if(process.argv.includes('--open'))console.log(await show(await config()));else await serve();

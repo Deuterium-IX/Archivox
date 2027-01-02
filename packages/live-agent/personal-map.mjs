@@ -1,0 +1,148 @@
+import {readFile,mkdir,writeFile,rename} from 'node:fs/promises';
+import {join,dirname} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {randomUUID,createHash} from 'node:crypto';
+import {localAddress} from './map-session.mjs';
+import {file,scope} from './map-config.mjs';
+
+const hash=body=>createHash('sha256').update(JSON.stringify(body)).digest('hex');
+const same=(a,b)=>a.dimension===b.dimension&&JSON.stringify([a.min,a.max])===JSON.stringify([b.min,b.max]);
+const validID=id=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id);
+const messages=[
+  [/expired|unauthorized|revoked|invalid token|invalid session/i,'配对已失效，请重新配对'],
+  [/offline|not online|must be online|不在线/i,'请使用配对角色进入服务器'],
+  [/duplicate|already exists|already used/i,'该目录已有同名选区，请换一个名称'],
+  [/not loaded|unloaded/i,'请靠近选区，等待区块载入'],
+  [/limit|too large|128 chunks/i,'选区过大，请缩小范围'],
+  [/changed|mismatch|已变化/i,'选区已变化，请重新核对'],
+  [/not found|missing snapshot/i,'未找到共享快照'],
+  [/selection|corners|cuboid|wand|木斧/i,'在游戏中输入 /axmap wand，再用木斧选择两个对角'],
+];
+class Problem extends Error{
+  constructor(message,auth=false){super(message);this.auth=auth}
+}
+function protect(value,decode=false){
+  if(process.platform!=='win32')return value;
+  const expr=decode?'[Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($s),$null,0)':'[Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($s),$null,0)';
+  const command="$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;$s=[Console]::In.ReadToEnd();$b="+expr+";[Console]::Write("+(decode?'[Text.Encoding]::UTF8.GetString($b)':'[Convert]::ToBase64String($b)')+")";
+  const result=spawnSync(join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-NonInteractive','-Command',command],{input:value,encoding:'utf8',windowsHide:true,timeout:10000});
+  if(result.status!==0||!result.stdout)throw new Problem('无法访问当前系统用户的配对凭据',true);
+  return result.stdout;
+}
+async function store(path,data){
+  await mkdir(dirname(path),{recursive:true,mode:0o700});
+  const tmp=path+'.'+randomUUID();
+  await writeFile(tmp,JSON.stringify(data),{mode:0o600});
+  await rename(tmp,path);
+}
+async function api(origin,route,body,token){
+  const headers={'Content-Type':'application/json'};
+  if(token)headers.Authorization='Bearer '+token;
+  let r,result;
+  try{
+    r=await fetch(origin+'/map/'+route,{method:'POST',redirect:'error',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(90000)});
+    result=await r.json();
+  }catch{throw new Problem('暂时无法连接地图服务，请检查服务器和桥接地址')}
+  if(!r.ok||result.error){
+    if(route==='pair')throw new Problem('配对失败，请检查游戏 ID 并使用新配对码');
+    if([401,403].includes(r.status))throw new Problem('配对已失效，请重新配对',true);
+    const msg=messages.find(([re])=>re.test(result.error))?.[1];
+    throw new Problem(msg||'服务器未能完成操作，请检查选区和目录名称',msg?.includes('配对已失效'));
+  }
+  const normalize=v=>v?.id?{...v,ownerName:v.ownerName||v.player,ownerUuid:v.ownerUuid||v.uuid}:v;
+  if(result.items)return {items:result.items.map(normalize)};
+  return normalize(result);
+}
+export async function personal(cfg,{home=dirname(file),call=api}={}){
+  const origin=cfg.server==='local'?await localAddress():cfg.server;
+  const profile=join(home,'archivox-map',scope({origin})+'.json');
+  let auth,active=null,data,revision,timer,closed=false,task,epoch=0,blocked=false,lastCheck=0;
+  let status={paired:false,message:'请先验证游戏身份'};
+  const invoke=(route,args={})=>call(origin,route,args,auth.token);
+  async function persist(){
+    await store(profile,{...auth,token:protect(auth.token),activeId:active?.id||null});
+  }
+  function clear(){
+    epoch++;data=null;revision=null;lastCheck=0;
+    status={paired:!!auth,player:auth?.player,active,message:auth?'同步选区中':'请先验证游戏身份'};
+  }
+  const selection=()=>active?{id:active.id}:{};
+  async function update(){
+    if(!auth||closed)return;
+    const version=epoch;
+    try{
+      if(data&&Date.now()-lastCheck<(active?10000:3000))return;
+      const info=await invoke('live',selection());
+      if(version!==epoch)return;
+      if(!active&&info.uuid!==auth.uuid)throw new Problem('身份不匹配，请重新配对',true);
+      if(active&&info.id!==active.id)throw new Problem('共享快照不匹配');
+      if(active)active=info;
+      if(!active||!data){
+        const scan=await invoke('scan',selection());
+        if(version!==epoch)return;
+        if(!same(info,scan)||!Array.isArray(scan.blocks))throw new Problem('选区发生变化，正在重读');
+        if(!active&&!same(info,await invoke('live')))throw new Problem('选区已变化，正在重读');
+        if(version!==epoch)return;
+        const {min,max,dimension}=scan;
+        const next={min,max,dimension,blocks:scan.blocks,player:active?.ownerName||auth.player,
+          snapshot:active?.id||null,mode:active?'snapshot':'live'};
+        revision=hash([auth.uuid,next]);data={...next,revision};
+      }
+      lastCheck=Date.now();
+      status={paired:true,player:auth.player,revision,checked:lastCheck,active,
+        message:active?'共享快照 · 不随游戏变化':'我的实时选区',min:data.min,max:data.max,dimension:data.dimension};
+    }catch(e){
+      if(version!==epoch)return;
+      if(e.auth){auth=null;active=null}
+      clear();status.message=e instanceof Problem?e.message:'选区不可用，请稍后重试';
+    }
+  }
+  const tick=()=>task??=(update().finally(()=>{task=null}));
+  async function loop(){await tick();if(!closed)timer=setTimeout(loop,1250).unref()}
+  async function operation(route,body={}){
+    if(blocked)throw new Problem('正在处理，请稍候');
+    blocked=true;
+    try{
+      if(route==='pair'){
+        const code=String(body.code||'').trim().toLowerCase(),player=String(body.player||cfg.player||'').trim();
+        if(!/^[0-9a-f]{12}$/.test(code)||!/^[a-zA-Z0-9_]{0,16}$/.test(player))throw new Problem('请检查游戏 ID 和 12 位配对码');
+        if(cfg.player&&player.toLowerCase()!==cfg.player.toLowerCase())throw new Problem('此 ID 与本地插件指定的玩家不同，请先修改插件配置');
+        const a=await call(origin,'pair',player?{code,player}:{code});
+        if(!a.player||!a.uuid||!a.token)throw new Problem('服务器未完成配对');
+        auth={player:a.player,uuid:a.uuid,token:a.token};active=null;clear();
+        await persist();void tick();return {ok:true,player:auth.player};
+      }
+      if(!auth)throw new Problem('请先在游戏中配对');
+      if(route==='library')return {items:(await invoke('list')).items};
+      if(route==='switch'){
+        const id=body.id;
+        if(id!==null&&!validID(id))throw new Problem('无效的共享选区');
+        const next=id===null?null:await invoke('live',{id});
+        if(id!==null&&next.id!==id)throw new Problem('共享选区不可用');
+        active=next;clear();await persist();void tick();return {ok:true};
+      }
+      if(route==='save'){
+        if(active||!data||!revision||body.revision!==revision)throw new Problem('请先返回我的实时选区并核对范围');
+        const {name,path}=body;
+        const ok=(s,len)=>typeof s==='string'&&s.trim()&&s.length<=len&&!/[\x00-\x1f/\\]/.test(s);
+        if(!ok(name,64)||!Array.isArray(path)||!path.length||path.length>8||!path.every(s=>ok(s,32)))throw new Problem('请填写名称和 1 至 8 级目录');
+        const {min,max,dimension}=data;
+        return await invoke('save',{name:name.trim(),path:path.map(s=>s.trim()),min,max,dimension});
+      }
+      throw new Problem('无效请求');
+    }catch(e){
+      if(e.auth){auth=null;active=null;clear()}
+      throw new Error(e instanceof Problem?e.message:'操作失败，请检查连接后重试');
+    }finally{blocked=false}
+  }
+  try{
+    const a=JSON.parse(await readFile(profile,'utf8'));
+    if(!cfg.player||cfg.player.toLowerCase()===a.player.toLowerCase()){
+      auth={player:a.player,uuid:a.uuid,token:protect(a.token,true)};
+      if(validID(a.activeId))active={id:a.activeId,name:'共享快照',ownerName:'待同步'};
+      clear();
+    }
+  }catch(e){if(e.code!=='ENOENT')status.message='请重新配对游戏账号'}
+  return {start:loop,close(){closed=true;clearTimeout(timer)},operation,status:()=>status,
+    tick,get:k=>k==='source'?data:null};
+}
