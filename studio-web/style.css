@@ -87,3 +87,6 @@ section{height:100%}
 #connection{font-size:13px}
 #trace{color:var(--teal)}
 @media(max-width:800px){section{height:calc(100dvh - 104px)}.links span{display:inline;font-size:11px!important}.links{max-width:54vw}}
+.map-only [data-tab="photos"],.map-only [data-tab="view"]{display:none}
+.map-only #version:empty{visibility:hidden}
+.map-only .links span{display:inline}

@@ -31,7 +31,7 @@ async function describe(folder){
     selected:receipt?.selected,id,images,trials:trials?.details?.map(({score,visual,count,localEdits})=>({score,visual,count,localEdits}))};
 }
 
-export async function startStudio({port=18780,feed=follower()}={}){
+export async function startStudio({port=18780,feed=follower(),mapOnly=false}={}){
 const authority='127.0.0.1:'+port;
 async function handle(req,res){
   const nonce=randomBytes(18).toString('base64');
@@ -51,6 +51,10 @@ async function handle(req,res){
     const result=feed.get(live[1]);
     return result?send(200,result):send(404,{});
   }
+  if(mapOnly){
+    if(path==='/catalog')return send(200,{});
+    if(!files.has(path)&&path!=='/')return send(404,{});
+  }
   if(path==='/catalog')return send(200,{...await catalog(),v1:await describe(gallery.v1),v2:await describe(gallery.v2)});
   const layer=/^\/(land|estate|draft|roads)\/site\.json$/.exec(path);
   if(layer)return send(200,await snapshot(layer[1]));
@@ -67,7 +71,7 @@ async function handle(req,res){
   }
   if(!file)return send(404,{});
   let data=await readFile(file);
-  if(file.endsWith('.html'))data=Buffer.from(data.toString().replace('NONCE',nonce));
+  if(file.endsWith('.html'))data=Buffer.from(data.toString().replace('NONCE',nonce).replace('<body>',mapOnly?'<body class="map-only">':'<body>'));
   res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Content-Length':data.length});
   res.end(req.method==='HEAD'?null:data);
 }

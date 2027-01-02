@@ -6,6 +6,16 @@ export async function dispatch(ctx){
   const {task,request,send,dir,out}=ctx;
   const load=async name=>JSON.parse(await readFile(join(out,name+'.json'),'utf8'));
   const save=(name,data)=>writeFile(join(out,name+'.json'),JSON.stringify(data));
+  if(task.mapSession){
+    const key=Symbol.for('archivox.map.session');
+    await globalThis[key]?.();
+    delete globalThis[key];
+    if(task.mapSession==='start'){
+      const {attachSession}=await import('./map-session.mjs');
+      globalThis[key]=await attachSession(request,'AxCamera');
+    }
+    return;
+  }
   if(task.verifyImport){
     // Fixed real-world read fixture. It never calls the WorldEdit session or changes player permissions.
     const {follower}=await import('../../studio-web/follow.mjs');
@@ -16,20 +26,6 @@ export async function dispatch(ctx){
     const result=feed.get('source');
     if(!result?.blocks.length)throw Error(feed.status().message);
     console.log('ALPINE_IMPORT',result.blocks.length);
-    return;
-  }
-  if(task.viewer){
-    const key=Symbol.for('archivox.alpine.viewer');
-    const previous=globalThis[key];
-    if(previous){
-      previous.closeAllConnections();
-      await new Promise(done=>previous.close(done));
-      delete globalThis[key];
-    }
-    if(task.viewer==='start'){
-      const {startStudio}=await import('../../studio-web/server.mjs?t='+Date.now());
-      globalThis[key]=(await startStudio()).unref();
-    }
     return;
   }
   if(task.save){send('save-all flush');return}

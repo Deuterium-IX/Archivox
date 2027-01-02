@@ -150,12 +150,10 @@ try {
   await wait(1800);
   if(smoke)await check();
   else {
-    if(process.argv.includes('--web')){
-      const {startStudio}=await import('../../studio-web/server.mjs');
-      const web=await startStudio({port:18780});
-      console.log('实时工作台 http://127.0.0.1:18780/');
-      server.once('exit',()=>web.close());
-    }
+    const {attachSession}=await import('./map-session.mjs');
+    const closeSession=await attachSession();
+    server.once('exit',()=>void closeSession());
+    console.log('本机地图读取已就绪，Web 由 Codex 按需启动。');
     console.log('就绪。输入 wish 空格加愿望，确认用 wish build，撤销用 wish undo，关服用 stop。');
     const input=createInterface({input:process.stdin});
     input.on('line',line=>send(line.replace(/^\//,'')));

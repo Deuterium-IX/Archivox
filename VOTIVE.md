@@ -2,12 +2,12 @@
 
 ## 实时使用
 
-使用[统一工作台](studio-web/README.md)。已单独启动工作台时，先关闭它再使用下方带实时桥接的启动方式。
+使用[本地 MCP](studio-web/README.md)。启动服务器不再自动启动 Web，预览由 Codex 按需打开。
 
 沿用[拍摄环境](CAMERA.md)和 [Live 部署](LIVE.md)，重新编译本次桥接，更换独立服务器副本中的旧版 JAR。版本号仍为 0.4.0。已安装依赖的仓库可运行以下命令启动本地 dx-server，默认连接 Java 1.21.1、NeoForge 21.1.248。
 
 ```powershell
-node packages/live-agent/pack.mjs ../dx-server --web
+node packages/live-agent/pack.mjs ../dx-server
 ```
 
 本地游戏地址由 dx-server/server.properties 决定。工作台绑定 http://127.0.0.1:18780/ ，只读展示现场，不要代理到公网。使用本人有权限的在线 OP 角色和 WorldEdit 7.3.8 木斧，在同一维度左击、右击对角，包含地表、入口外净空和足够高度。可用 WorldEdit 的 //expand 100 up 增加上方范围。预览只发给申请人，复杂项目的游戏投影可能被抽样。现场页另外支持全量预览。

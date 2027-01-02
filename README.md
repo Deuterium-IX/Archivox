@@ -18,7 +18,7 @@
 
 # Archivox
 
-Deuterium IX 使用 [统一工作台](studio-web/README.md)，运行 `pnpm serve:web` 后访问 http://127.0.0.1:18780/ 。以下上游产品与发行包说明仅作开发参考，不代表本分支启用了上游界面或 Web Relay。
+Deuterium IX 使用 [本地 Codex MCP](studio-web/README.md) 读取游戏内木斧选区，按需在用户本机启动预览。以下上游产品与发行包说明仅作开发参考，不代表本分支启用了上游界面或 Web Relay。
 
 **面向 AI Agent 的 Minecraft 工程级建筑与世界工作台**
 

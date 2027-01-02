@@ -27,7 +27,7 @@ export function compose(base,proposal){
   }
   return {...base,blocks:[...cells.values()],title:String(proposal.title||'设计预览').slice(0,70)};
 }
-export function follower({call=request,player=process.env.ARCHIVOX_PLAYER,dir=defaultDir}={}){
+export function follower({call=request,player=process.env.ARCHIVOX_PLAYER,dir=defaultDir,scope=''}={}){
   let state={message:'等待连接'},base,draft,previous,lastScan=0,previewStamp,task,timer,closed=false;
   const focus=player?{player}:{};
   async function inspect(){
@@ -46,7 +46,7 @@ export function follower({call=request,player=process.env.ARCHIVOX_PLAYER,dir=de
       if(Date.now()-lastScan>=3000){
         const {blocks}=await call('scan',bounds(selected));
         if(JSON.stringify(await inspect())!==key)throw Error('changed');
-        const revision=digest(key+JSON.stringify(blocks));
+        const revision=digest(scope+key+JSON.stringify(blocks));
         if(base?.revision!==revision){
           const next={...selected,blocks,revision};
           await mkdir(dir,{recursive:true});
@@ -72,7 +72,8 @@ export function follower({call=request,player=process.env.ARCHIVOX_PLAYER,dir=de
       lastScan=0;
       const reason=String(e.message);
       const match=[
-        [/online operator/,'等待有权限的玩家选区'],[/offline|Specify an online/,'等待指定玩家上线'],
+        [/online operator/,'等待有权限的玩家选区'],[/Specify an online/,'请在 Codex 指定在线玩家 ID'],[/offline/,'等待指定玩家上线'],
+        [/credential/,'请配置当前桥接地址对应的访问凭据'],
         [/cuboid|WorldEdit/,'等待木斧选取两个对角'],[/oversize/,'范围过大，请缩小选区'],
         [/Chunk not loaded|unloaded/,'等待选区区块载入'],[/changed/,'选区已变动，重新读取'],
         [/bounds|stale|JSON/,'正在等待有效预览']
