@@ -4,7 +4,7 @@ const element=(tag,text)=>{const node=document.createElement(tag);if(text!==unde
 const format=n=>Number(n).toLocaleString('zh-CN');
 const log=text=>$('log').textContent=text;
 const versions={land:'湖山堡 · 原地形',estate:'湖山堡 · 已施工',draft:'湖山堡 · 体量与道路',roads:'湖山堡 · 道路返修预览',v2:'新版 · 维也纳还愿教堂',v1:'旧版 · 双塔教堂',live:'待建 · 方案预览',scan:'现场 · 选区快照',record:'施工记录'};
-let scan,record,ready=false;
+let scan,record,ready=false,online=false,scannedBox;
 const labels={facade:'正立面',nave:'中殿',altar:'祭坛',rose:'玫瑰窗','rose-night':'夜间回望',buttresses:'飞扶壁',dusk:'双塔夜景',cover:'全貌',front:'正面',loft:'高位内景',transept:'横厅',shore:'依景选址',...Object.fromEntries(['东北全景','夜晚正立面','中殿','祭台','横厅','花窗','夜间中殿','高廊'].map((t,i)=>['survey-'+i,'巡拍 · '+t]))};
 let model,meta={},current,scene,night=false,picking=false,pending,built,busy=false,activeTab='view',loadId=0;
 const fields=all('.coords input');
@@ -19,7 +19,11 @@ async function command(action,data={}){
 }
 async function status(){
   const result=await command('status').catch(()=>({online:false}));
-  $('connection').textContent=result.online?'桥接在线 · '+location.port:'本地快照 · '+location.port;
+  online=!!result.online;
+  $('connection').textContent=online?'服务器在线':'本地存档';
+  $('bridgeState').textContent=online?'已连接':'未连接';
+  $('flowStatus').textContent=online?'实时选区可用。施工前请核对目标世界与坐标。':'当前仅使用本地存档。可以设计和预览，无法写入游戏。';
+  buttons();
   $('connection').classList.toggle('live',result.online);
 }
 function tab(name){
@@ -145,24 +149,27 @@ async function refresh(){
   const promote=next.v2&&!meta.v2&&current==='v1'&&!busy;
   const reload=next[current]&&meta[current]?.stamp!==next[current].stamp;
   meta=next;
-  $('mountain').hidden=!next.land;
+  $('alpineFlow').hidden=$('mountain').hidden=!next.land;
+  if(!current)$('liveTools').open=!next.land;
+  for(const b of all('[data-open]'))b.disabled=!next[b.dataset.open];
   for(const id of ['land','estate','draft','roads'])$(id).disabled=!next[id];
   choices();media();
   if(promote||!current||reload)await load(promote?'v2':current||(next.land?'land':next.v2?'v2':'v1'));
   else ratings();
 }
 function buttons(){
-  $('read').disabled=$('plan').disabled=$('scan').disabled=busy;
-  $('build').disabled=busy||current!=='live'||!pending||activeTab!=='view'||!scene||!ready;
-  $('undo').disabled=busy||!built;
+  $('read').disabled=$('scan').disabled=busy||!online;
+  $('plan').disabled=busy||!online||!scannedBox||scannedBox!==JSON.stringify(coords());
+  $('build').disabled=busy||!online||current!=='live'||!pending||activeTab!=='view'||!scene||!ready;
+  $('undo').disabled=busy||!online||!built;
 }
-async function load(version){
+async function load(version,extracted){
   const n=++loadId;
   notice('载入方块…');
   current=version;$('version').value=version;
   $('build').disabled=true;ready=false;
   try{
-    const result=({live:pending,scan,record})[version]||await (await fetch('/'+version+'/site.json')).json();
+    const result=extracted||({live:pending,scan,record})[version]||await (await fetch('/'+version+'/site.json')).json();
     if(n!==loadId)return;
     if(!Array.isArray(result?.blocks))throw Error('没有可显示的方块');
     model=result;media();
@@ -183,6 +190,7 @@ async function load(version){
       $('report').append(d);
     }
     const info=meta[version]||result;
+    $('reference').hidden=!['v1','v2'].includes(version);
     $('schem').hidden=!meta[version]?.id;
     if(!$('schem').hidden)$('schem').href='/'+version+'/'+info.id+'.schem';
     ratings();pickMode(false);
@@ -216,9 +224,11 @@ function assign({min,max,dimension}){
   extent();invalidate();
 }
 function invalidate(){
+  if(scannedBox!==JSON.stringify(coords()))scannedBox=null;
+  buttons();
   if(pending){
     pending=null;
-    if(current==='live')load(meta.v2?'v2':'v1');
+    if(current==='live')load(meta.land?'land':meta.v2?'v2':'v1');
     choices();buttons();log('输入有变化，请重新规划。');
   }
 }
@@ -234,6 +244,7 @@ async function run(action){
   if(busy)return;
   const box=coords(),wish=$('wish').value.trim();
   if(action==='scan'&&!box)return log('请先填写有效范围。');
+  if(action==='plan'&&scannedBox!==JSON.stringify(box))return log('请先扫描现场。');
   if(action==='plan'&&(!box||!wish))return log('请先填写范围与建筑愿望。');
   if(action==='build'&&(!pending||!box||current!=='live'||!scene))return;
   if(action==='build'&&!await confirmAction('施工至当前连接的世界？',[box.dimension,box.min.join(' ')+' → '+box.max.join(' '),format(pending.blocks.length)+' 格',wish].join('\n')))return;
@@ -247,8 +258,10 @@ async function run(action){
       log('已读入木斧范围，请核对高度及维度。');
     }else if(action==='scan'){
       log('读取世界快照…');
+      invalidate();scannedBox=null;
       scan={...box,...await command('scan',box)};
       choices();tab('view');await load('scan');
+      if(ready&&current==='scan')scannedBox=JSON.stringify(box);
       log('已显示实时扫描结果，方块颜色和局部模型为简化预览。');
     }else if(action==='plan'){
       invalidate();log('正在研究、试建和评审。此阶段不会施工，请保持页面打开。');
@@ -258,13 +271,13 @@ async function run(action){
     }else if(action==='build'){
       log('校验世界并施工…');
       built=await command('build',{id:pending.id});
-      record={...pending,verified:built.verified};pending=null;scan=null;current='record';choices();
+      record={...pending,verified:built.verified};pending=null;scan=null;scannedBox=null;current='record';choices();
       $('title').textContent='施工记录';
       log('已施工 '+format(built.count)+' 格。'+(built.verified?'回读通过。':'请核对现场。')+' 回执 '+built.id);
     }else{
       log('正在撤销…');await command('undo',{id:built.id});
       built=null;record=null;scan=null;pending=null;log('已请求撤销，请核对游戏现场。');
-      await load(meta.v2?'v2':'v1');
+      await load(meta.land?'land':meta.v2?'v2':'v1');
       choices();
     }
   }catch(e){log(e.message)}
@@ -272,12 +285,14 @@ async function run(action){
 }
 for(const [button,action] of Object.entries({read:'selection',scan:'scan',plan:'plan',build:'build',undo:'undo'}))$(button).onclick=()=>run(action);
 for(const id of ['land','estate','draft','roads'])$(id).onclick=()=>{tab('view');load(id)};
+for(const b of all('[data-open]'))b.onclick=()=>$(b.dataset.open).click();
+$('openLive').onclick=()=>{tab('view');$('liveTools').open=true;$('liveTools').scrollIntoView({block:'nearest'})};
 $('extract').onclick=async()=>{
   $('extract').disabled=true;
   try{
     $('progress').textContent='读取施工前存档的 256 × 256 区域…';
     const data=await command('extract');
-    scan=data;choices();tab('view');await load('scan');
+    tab('view');await load('land',data);
     $('progress').textContent='原地形已提取并与设计底图核对。下一步可生成草模。';
   }catch(e){$('progress').textContent=e.message}
   finally{$('extract').disabled=false}

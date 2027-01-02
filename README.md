@@ -1,6 +1,6 @@
 > [湖山堡 · 真实地形、Web 草模、分批施工与道路检查](ALPINE.md)
 
-> [实时木斧施工、建筑研究、依景选址与还愿教堂](VOTIVE.md) · [原版控制台和 3D 工作台](studio-web/README.md)
+> [实时木斧施工、建筑研究、依景选址与还愿教堂](VOTIVE.md) · [统一工作台与操作流程](studio-web/README.md)
 
 > [参考图设计、复杂状态、双塔教堂与 Blender 渲染](CATHEDRAL.md)
 
@@ -17,6 +17,8 @@
 <div align="center">
 
 # Archivox
+
+Deuterium IX 使用 [统一工作台](studio-web/README.md)，运行 `pnpm serve:web` 后访问 http://127.0.0.1:18780/ 。以下上游产品与发行包说明仅作开发参考，不代表本分支启用了上游界面或 Web Relay。
 
 **面向 AI Agent 的 Minecraft 工程级建筑与世界工作台**
 
@@ -209,7 +211,7 @@ codex mcp add archivox --url http://127.0.0.1:4189/mcp
 git clone https://github.com/ariamather/Archivox.git && cd Archivox
 pnpm install --frozen-lockfile
 pnpm build        # 构建 Studio 生产产物
-pnpm serve:web    # 启动本机 Web 工作台与同源 MCP（http://127.0.0.1:4194/）
+pnpm serve:web    # 启动 Deuterium IX 统一工作台（http://127.0.0.1:18780/）
 ```
 
 常用开发命令：`pnpm dev`（开发服务器）、`pnpm typecheck`（类型检查）、`pnpm voxel`（CLI 入口）。

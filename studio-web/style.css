@@ -89,3 +89,14 @@ dialog::backdrop{background:#102d3180}
 #report details{font-size:13px;cursor:pointer}
 #report details p{margin-top:6px}
 #mountain[hidden]{display:none}
+#workflow{overflow:auto;background:#edf1ef;padding:clamp(16px,3vw,40px)}
+#workflow article{background:white;padding:18px 22px;border:1px solid var(--line);border-radius:12px;margin:18px 0}
+#workflow h3{margin:0 0 8px}
+#workflow li{margin:10px 0}
+#workflow ol{padding-left:22px}
+#workflow button{color:var(--teal);font-weight:600;margin-right:4px}
+#flowStatus{color:var(--teal);margin-top:6px}
+#liveForm{display:grid;gap:12px;margin-top:12px}
+#liveTools summary{font-size:15px}
+#bridgeState{font-size:12px}
+@media(max-width:800px){nav button{padding-inline:6px;font-size:13px}}

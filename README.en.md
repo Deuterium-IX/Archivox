@@ -2,6 +2,8 @@
 
 # Archivox
 
+Deuterium IX uses [one local console](studio-web/README.md) at http://127.0.0.1:18780/ . The upstream release and Web Relay documentation below describes separate distribution artifacts.
+
 **An engineering-grade Minecraft building & world workbench for AI agents.**
 
 [简体中文](README.md) · **English**
@@ -193,7 +195,7 @@ Requires **Node.js 24+** and **pnpm 11+**.
 git clone https://github.com/ariamather/Archivox.git && cd Archivox
 pnpm install --frozen-lockfile
 pnpm build        # Build Studio production bundle
-pnpm serve:web    # Run local Web workbench + same-origin MCP (http://127.0.0.1:4194/)
+pnpm serve:web    # Run the Deuterium IX console (http://127.0.0.1:18780/)
 ```
 
 Common dev commands: `pnpm dev` (dev server), `pnpm typecheck`, `pnpm voxel` (CLI).

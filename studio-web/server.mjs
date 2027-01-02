@@ -43,7 +43,7 @@ export function validate({action,id,dimension,min,max,wish,player}){
   throw Error('请检查坐标、玩家名和愿望');
 }
 
-export async function startStudio({port=18779,command}={}){
+export async function startStudio({port=18780,command}={}){
 const authority='127.0.0.1:'+port;
 let busy=false;
 async function handle(req,res){
@@ -108,4 +108,13 @@ async function handle(req,res){
   console.log('Archivox Live · http://'+authority+'/');
   return server;
 }
-if(import.meta.main)await startStudio({port:Number(process.env.ARCHIVOX_STUDIO_PORT||18779)});
+if(import.meta.main){
+  try{await startStudio()}
+  catch(e){
+    if(e.code!=='EADDRINUSE')throw e;
+    const response=await fetch('http://127.0.0.1:18780/catalog',{redirect:'error',signal:AbortSignal.timeout(3000)});
+    const data=await response.json();
+    if(!response.ok||!Object.hasOwn(data,'v1')||!Object.hasOwn(data,'v2'))throw e;
+    console.log('工作台已启动 http://127.0.0.1:18780/');
+  }
+}

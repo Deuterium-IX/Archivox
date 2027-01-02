@@ -18,6 +18,9 @@ test('loopback only, cross-site rejection, scan, plan and explicit build/undo',a
   t.after(()=>server.close());
   const origin='http://127.0.0.1:'+port;
   const post=(data,extra={})=>fetch(origin+'/command',{method:'POST',headers:{origin,'content-type':'application/json','x-archivox':'studio',...extra},body:JSON.stringify(data)});
+  const html=await (await fetch(origin+'/')).text();
+  for(const id of ['workflow','mountain','liveTools','photos','review'])assert.ok(html.includes('id="'+id+'"'));
+  assert.doesNotMatch(html,/127\.0\.0\.1:(4194|18779)|原版控制台/);
   assert.equal(server.address().address,'127.0.0.1');
   assert.equal((await post({action:'status'},{origin:'https://example.org'})).status,403);
   assert.equal((await post({action:'status'},{'x-archivox':''})).status,403);

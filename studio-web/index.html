@@ -7,8 +7,8 @@
 <body>
 <header>
   <strong><svg viewBox="0 0 32 34"><path fill="#e8ad58" d="M16 0 31 8 16 16 1 8z"/><path fill="#f6d69f" d="M1 11 14.5 18v15L1 25z"/><path fill="#ce8642" d="M31 11 17.5 18v15L31 25z"/></svg>Archivox <em>LIVE</em></strong>
-  <nav><button class="on" data-tab="view">三维模型</button><button data-tab="photos">实拍对照</button><button data-tab="review">评审记录</button></nav>
-  <div class="links"><span id="connection">检查桥接…</span><a href="http://127.0.0.1:4194/" target="_blank" rel="noopener">原版控制台 ↗</a></div>
+  <nav><button data-tab="workflow">工作流程</button><button class="on" data-tab="view">三维模型</button><button data-tab="photos">实拍对照</button><button data-tab="review">评审记录</button></nav>
+  <div class="links"><span id="connection">检查连接…</span></div>
 </header>
 <main>
 <section>
@@ -25,8 +25,31 @@
       <div id="notice" hidden></div>
       <div id="slice"><select id="axis" aria-label="剖切轴"><option value="1">水平 Y</option><option value="0">纵剖 X</option><option value="2">横剖 Z</option></select><input id="height" aria-label="剖切坐标" type="range"><output id="level"></output><button id="full">复位</button></div>
     </div>
+    <div id="workflow" hidden>
+      <h2>从地图到施工</h2>
+      <p id="flowStatus"></p>
+      <article id="alpineFlow" hidden>
+        <h3>山湖城堡 · 存档设计</h3>
+        <p>读取施工前的世界副本。可以反复修改草模，所有改动只保存在本机方案里。</p>
+        <ol>
+          <li><button data-open="land">查看地形</button> 检查水面、树冠和山势，确定建筑与道路的位置。</li>
+          <li><button data-open="draft">检查草模</button> 模型根据地形图、高程和设计要求布置体量与路网。展开右侧报告可查占水、重叠和陡坎。</li>
+          <li><button data-open="estate">查看已建城堡</button> 这是前一版独立生成的工程。新草模还不能自动深化成可施工的完整建筑。</li>
+          <li><button data-open="roads">检查道路返修</button> 可显示码头到主堡的路线。免跳检查为离线估算，返修尚未写入游戏。</li>
+        </ol>
+      </article>
+      <article><h3>实时选区 · 连接服务器后可用</h3>
+        <ol>
+          <li>木斧选区或输入坐标，扫描后先检查三维现场。</li>
+          <li>填写愿望，可选联网研究。模型生成候选，经过模拟与评审后显示预览。</li>
+          <li>核对范围、剖面和建筑，确认施工后回读方块。此会话可撤销最近一次网页施工。</li>
+        </ol>
+        <button id="openLive">查看实时选区工具</button>
+      </article>
+      <p>游戏内 /wish 与网页各自保留待建方案。实拍来自已完成的游戏巡拍，切换草模不会触发拍摄。</p>
+    </div>
     <div id="photos" hidden>
-      <div class="row"><h2>新旧对照</h2><select id="angle" aria-label="选择实拍角度"></select></div>
+      <div class="row"><h2>实拍对照</h2><select id="angle" aria-label="选择实拍角度"></select></div>
       <p>点击画面查看大图。渲染图采用独立光照，游戏实拍由客户端拍摄。</p>
       <div id="compare"></div>
     </div>
@@ -36,15 +59,16 @@
 </section>
 <aside>
   <div id="mountain" hidden>
-    <h2>湖山堡 · 方案室</h2>
-    <button id="extract">重新提取施工前存档地形</button>
+    <h2>湖山堡 · 存档设计</h2>
+    <button id="extract">① 提取施工前地形</button>
     <div class="row"><button id="land">原地形</button><button id="estate">现有城堡</button><button id="roads">修路预览</button></div>
     <label>设计要求 · 在原地形上生成或修改草模<textarea id="brief" rows="3" maxlength="200">沿湖布置码头和村镇，山腰设中庭，主堡退到山脊。用缓坡和折返路串联各入口。</textarea></label>
-    <div class="row"><button id="mass" class="primary">模型生成草模</button><button id="draft">查看草模</button></div>
+    <div class="row"><button id="mass" class="primary">② 模型生成草模</button><button id="draft">查看草模</button></div>
     <p id="progress" role="status">只读设计。绿色为道路，红色为相邻高差超过一格的位置。草模不会写入游戏。</p>
     <div id="report"></div><button id="trace" hidden>显示码头至主堡路线</button><hr>
   </div>
-  <div class="row"><h2>实时建筑</h2><small>LIVE BUILD</small></div>
+  <details id="liveTools"><summary>实时选区 · <span id="bridgeState">检查连接</span></summary>
+  <div id="liveForm">
   <p>在游戏里用木斧选区，填写在线玩家名读取范围，也可输入世界坐标。</p>
   <div class="row"><input placeholder="玩家名" aria-label="玩家名" id="player" maxlength="16"><button id="read">读取木斧选区</button></div>
   <label>维度<input id="dimension" value="minecraft:overworld"></label>
@@ -59,7 +83,8 @@
   <button class="primary" id="plan">生成方案与预览</button>
   <div class="row actions"><button id="build" disabled>确认施工</button><button id="undo" disabled>撤销本次施工</button></div>
   <div id="log" role="status">当前为本地快照。生成方案不会施工。</div>
-  <div class="row"><a id="schem" download>下载蓝图 ↓</a><a href="/v1/vienna.jpg" target="_blank">参考照片 ↗</a></div>
+  </div></details>
+  <div class="row"><a id="schem" download>下载蓝图 ↓</a><a id="reference" hidden href="/v1/vienna.jpg" target="_blank">参考照片 ↗</a></div>
   <p>游戏内可用 /wish preview 查看本人待建方案。网页规划和游戏任务独立。</p>
 </aside>
 </main>
