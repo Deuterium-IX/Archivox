@@ -6,6 +6,32 @@ export async function dispatch(ctx){
   const {task,request,send,dir,out}=ctx;
   const load=async name=>JSON.parse(await readFile(join(out,name+'.json'),'utf8'));
   const save=(name,data)=>writeFile(join(out,name+'.json'),JSON.stringify(data));
+  if(task.verifyImport){
+    // Fixed real-world read fixture. It never calls the WorldEdit session or changes player permissions.
+    const {follower}=await import('../../studio-web/follow.mjs');
+    const box={dimension:'minecraft:overworld',min:[-159,61,-81],max:[-126,88,-65]};
+    const feed=follower({dir:join(out,'import-check'),call:(route,args)=>
+      route==='selection'?box:request(route,args)});
+    await feed.tick();await feed.tick();
+    const result=feed.get('source');
+    if(!result?.blocks.length)throw Error(feed.status().message);
+    console.log('ALPINE_IMPORT',result.blocks.length);
+    return;
+  }
+  if(task.viewer){
+    const key=Symbol.for('archivox.alpine.viewer');
+    const previous=globalThis[key];
+    if(previous){
+      previous.closeAllConnections();
+      await new Promise(done=>previous.close(done));
+      delete globalThis[key];
+    }
+    if(task.viewer==='start'){
+      const {startStudio}=await import('../../studio-web/server.mjs?t='+Date.now());
+      globalThis[key]=(await startStudio()).unref();
+    }
+    return;
+  }
   if(task.save){send('save-all flush');return}
   if(task.flush){
     const box={dimension:'minecraft:overworld',min:[-224,62,-192],max:[31,62,-65]};

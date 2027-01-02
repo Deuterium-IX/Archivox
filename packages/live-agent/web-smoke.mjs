@@ -1,4 +1,5 @@
-import {startStudio} from '../../studio-web/server.mjs';
+import {follower} from '../../studio-web/follow.mjs';
+import {command} from './web-live.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {mkdir,writeFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
@@ -6,19 +7,15 @@ import {camera} from './camera.mjs';
 
 // Only invoked by the isolated --votive --listen test session after the axe fixture.
 export async function verifyWeb({send,dir}){
-  const origin='http://127.0.0.1:18780';
-  const server=await startStudio({port:18780});
-  const post=async(action,params={})=>{
-    const response=await fetch(origin+'/command',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json','X-Archivox':'studio'},body:JSON.stringify({action,...params})});
-    const data=await response.json();
-    if(!response.ok)throw Error(data.error);
-    return data;
-  };
+  const feed=follower({player:'AxCamera',dir:'../gallery-v2/web/fixture'});
+  const post=(action,params={})=>command({action,...params});
   try{
     assert.equal((await post('status')).online,true);
     send('op AxCamera');
     await wait(600);
     const selection=await post('selection',{player:'AxCamera'});
+    await feed.tick();await feed.tick();
+    assert.ok(feed.get('source')?.blocks.length);
     send('deop AxCamera');
     console.log('WEB_SELECTION',selection);
     assert.deepEqual(selection.min,[4,-61,4]);assert.deepEqual(selection.max,[27,-38,27]);
@@ -41,5 +38,5 @@ export async function verifyWeb({send,dir}){
     assert.deepEqual(await post('scan',box),before);
     await writeFile('../gallery-v2/web/result.json',JSON.stringify({selection,box,receipt,restored:true}));
     console.log('WEB_PASS',receipt);
-  }finally{send('deop AxCamera');server.close()}
+  }finally{send('deop AxCamera');feed.close()}
 }

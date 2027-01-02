@@ -82,21 +82,8 @@ dialog::backdrop{background:#102d3180}
 [hidden]{display:none!important}
 @media(max-width:1020px){main{grid-template-columns:minmax(0,1fr) 296px}.toolbar{flex-wrap:wrap;gap:6px;padding:8px}.toolbar button{padding:6px}.links span{display:none}aside{padding:14px}}
 @media(max-width:800px){header{height:auto;flex-wrap:wrap;padding:10px 12px 0;gap:6px}nav{order:3;width:100%;justify-content:center}main{display:block;height:auto}section{height:77dvh}aside{overflow:visible}.views{order:5}.toolbar{justify-content:center}.views{margin:0}#caption{left:12px;top:12px}#caption small{display:none}footer{font-size:11px}}
-#mountain{display:grid;gap:10px}
-#mountain button{font-size:13px;padding:8px}
-#mountain p,#mountain h2{margin:0}
-#mountain hr{width:100%;border:0;border-top:1px solid var(--line)}
-#report details{font-size:13px;cursor:pointer}
-#report details p{margin-top:6px}
-#mountain[hidden]{display:none}
-#workflow{overflow:auto;background:#edf1ef;padding:clamp(16px,3vw,40px)}
-#workflow article{background:white;padding:18px 22px;border:1px solid var(--line);border-radius:12px;margin:18px 0}
-#workflow h3{margin:0 0 8px}
-#workflow li{margin:10px 0}
-#workflow ol{padding-left:22px}
-#workflow button{color:var(--teal);font-weight:600;margin-right:4px}
-#flowStatus{color:var(--teal);margin-top:6px}
-#liveForm{display:grid;gap:12px;margin-top:12px}
-#liveTools summary{font-size:15px}
-#bridgeState{font-size:12px}
-@media(max-width:800px){nav button{padding-inline:6px;font-size:13px}}
+main{display:block}
+section{height:100%}
+#connection{font-size:13px}
+#trace{color:var(--teal)}
+@media(max-width:800px){section{height:calc(100dvh - 104px)}.links span{display:inline;font-size:11px!important}.links{max-width:54vw}}

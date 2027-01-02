@@ -117,7 +117,7 @@ export function scene(element,onHit,onSelect){
     }
     draw();
   }
-  function load(data){
+  function load(data,keepCamera=false){
     trace();
     model=data;
     for(const mesh of meshes){scene.remove(mesh);mesh.dispose()}
@@ -158,7 +158,7 @@ export function scene(element,onHit,onSelect){
     sun.shadow.camera.updateProjectionMatrix();
     selection.makeEmpty();outline.visible=false;
     slice(1,Infinity);
-    position('home');
+    if(!keepCamera)position('home');
     return {size:sz.toArray(),height:high.y+origin[1]};
   }
   function slice(axis,max){
