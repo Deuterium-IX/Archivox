@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {compileDesign, instructions} from './geometry.mjs';
 import {plan} from './planner.mjs';
-import {equalState} from './block-states.mjs';
+import {equalState,decorationIds} from './block-states.mjs';
 
 const compile = (...ops) => compileDesign({ops}).blocks;
 const box = (x,y,z,X=x,Y=y,Z=z,state='stone') => ['box',state,x,y,z,X,Y,Z];
@@ -106,10 +106,21 @@ test('Reject malformed or unbounded model input and non-whitelisted states',()=>
   assert.throws(()=>compile(['arch','stone',0,0,0,4,7,4]),/固定/);
   assert.throws(()=>compile(['repeat',3,0,100,0,[box(0,0,0)]]),/超界/);
   assert.throws(()=>compile(box(-127,0,-127,127,127,127)),/体积/);
-  assert.throws(()=>compile(box(0,0,0,32,32,32)),/方块数/);
+  assert.throws(()=>compile(box(0,0,0,63,31,48)),/方块数/);
   const repeat=op=>['repeat',64,0,0,0,[op]];
   assert.throws(()=>compile(repeat(repeat(box(0,0,0)))),/操作数/);
   assert.throws(()=>compile(repeat(repeat(repeat(repeat(repeat(box(0,0,0))))))),/嵌套/);
+});
+
+test('Only the optional static decorations are admitted, preserving their namespace',()=>{
+  for(const id of decorationIds){
+    assert.equal(compile(box(0,0,0,0,0,0,id))[0][3],id);
+    assert.throws(()=>compile(box(0,0,0,0,0,0,id+'[axis=y]')),/不支持材料/);
+  }
+  for(const id of ['yuushya:audio_pale_bricks','yuushya:chest','mcwpaths:unknown','evil:pale_bricks']){
+    assert.throws(()=>compile(box(0,0,0,0,0,0,id)),/不支持材料/);
+  }
+  assert.equal(compile(box(0,0,0,63,31,47,'yuushya:black_bricks')).length,98304);
 });
 
 test('Pointed arches rise more sharply at the crown and gables join both eaves',()=>{

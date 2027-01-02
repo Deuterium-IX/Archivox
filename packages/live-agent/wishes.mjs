@@ -1,3 +1,4 @@
+import {researchModels} from './research.mjs';
 import { resolve,join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -46,9 +47,11 @@ export function createWorker({call=request,generate,review=codexDesign,capture,d
       state.preview=null;
       const scan={...box,...await call('scan',box)};
       const terrain=task.terrain===true;
-      const competition=await compete(scan,wish,{call,terrain,previous,generate,review,capture,progress:message=>reply(message,{done:false})});
+      const models=await researchModels(wish,dir,generate,review);
+      const competition=await compete(scan,wish,{call,terrain,previous,...models,capture,progress:message=>reply(message,{done:false})});
       const {best,attempt,engine}=competition;
       const {design,score}=best;
+      if(models.research)design.research=models.research;
       let ghost,site;
       const preview=await live('generate_plan',box,(blocks,fresh)=>{ghost=blocks.filter(b=>b[3]!=='minecraft:air');site=fresh},competition);
       await live('validate_build',{id:preview.id});
@@ -63,7 +66,7 @@ export function createWorker({call=request,generate,review=codexDesign,capture,d
         preview.type==='district'?' · '+preview.plots.length+' 栋，沿路 '+preview.stamped+' 件':
         preview.type==='bridge'?' · 跨水 '+preview.waterSpan+' 格':'';
       const message=design.title+detail+' · '+preview.size.join('×')+' · '+preview.count+' 格 · 起点 '+preview.origin.join(', ')+
-        ' · 试建评分 '+trials.map(t=>t.score).join('/')+' · 视觉迭代 '+competition.rounds+' 轮 · 美观 '+best.visual.beauty+' · 融合 '+best.visual.fit+
+        ' · 试建评分 '+trials.map(t=>t.score).join('/')+ (best.visual?' · 视觉迭代 '+competition.rounds+' 轮 · 美观 '+best.visual.beauty+' · 融合 '+best.visual.fit:'')+
         (task.auto?'，即将自动施工。':'。/wish preview 显隐，/wish build 施工，/wish cancel 取消。');
       await reply(message,{planId:preview.id,terrain,ghost:terrain?best.changes:ghost});
       state.preview={...preview,design};

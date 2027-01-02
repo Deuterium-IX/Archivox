@@ -34,8 +34,8 @@ final class GhostPreview {
     private boolean visible;
 
     GhostPreview(Region region, JsonArray rows, boolean terrain) {
-        if (rows == null || rows.isEmpty() || rows.size() > 32768) {
-            throw new IllegalArgumentException("Expected 1..32768 preview blocks");
+        if (rows == null || rows.isEmpty() || rows.size() > Region.MAX_CHANGES) {
+            throw new IllegalArgumentException("Expected 1.." + Region.MAX_CHANGES + " preview blocks");
         }
         Map<BlockPos,Block> todo = new HashMap<>();
         for (var item : rows) {

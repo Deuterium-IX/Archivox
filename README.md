@@ -1,3 +1,5 @@
+> [实时木斧施工、建筑研究、依景选址与还愿教堂](VOTIVE.md) · [原版控制台和 3D 工作台](studio-web/README.md)
+
 > [参考图设计、复杂状态、双塔教堂与 Blender 渲染](CATHEDRAL.md)
 
 > [Minecraft 真实客户端实拍与局部返修](CAMERA.md) · 独立拍摄服支持自动飞行、室内外昼夜画面与真实材质。

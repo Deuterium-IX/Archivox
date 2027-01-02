@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Archivox Live · 建筑工作台</title><link rel="icon" href="/v1/rose.png"><link rel="stylesheet" href="/style.css">
+<script type="importmap" nonce="NONCE">{"imports":{"three":"/three.module.js"}}</script>
+<script type="module" src="/ui.js"></script></head>
+<body>
+<header>
+  <strong><svg viewBox="0 0 32 34"><path fill="#e8ad58" d="M16 0 31 8 16 16 1 8z"/><path fill="#f6d69f" d="M1 11 14.5 18v15L1 25z"/><path fill="#ce8642" d="M31 11 17.5 18v15L31 25z"/></svg>Archivox <em>LIVE</em></strong>
+  <nav><button class="on" data-tab="view">三维模型</button><button data-tab="photos">实拍对照</button><button data-tab="review">评审记录</button></nav>
+  <div class="links"><span id="connection">检查桥接…</span><a href="http://127.0.0.1:4194/" target="_blank" rel="noopener">原版控制台 ↗</a></div>
+</header>
+<main>
+<section>
+  <div class="toolbar">
+    <select id="version" aria-label="选择版本"></select>
+    <div class="views"><button data-view="home" class="on">透视</button><button data-view="front">正面</button><button data-view="top">俯视</button><button data-view="inside">室内</button></div>
+    <button id="light" title="切换时间">☼ 日景</button>
+    <button id="pick" title="拖动选择水平范围，Y 值由右侧输入">⌗ 框选</button>
+  </div>
+  <div id="area">
+    <div id="view">
+      <div id="canvas"></div>
+      <div id="caption"><small>DEUTERIUM IX　/　建筑研究</small><h1 id="title">读取世界中</h1><span id="metrics"></span></div>
+      <div id="notice" hidden></div>
+      <div id="slice"><select id="axis" aria-label="剖切轴"><option value="1">水平 Y</option><option value="0">纵剖 X</option><option value="2">横剖 Z</option></select><input id="height" aria-label="剖切坐标" type="range"><output id="level"></output><button id="full">复位</button></div>
+    </div>
+    <div id="photos" hidden>
+      <div class="row"><h2>新旧对照</h2><select id="angle" aria-label="选择实拍角度"></select></div>
+      <p>点击画面查看大图。渲染图采用独立光照，游戏实拍由客户端拍摄。</p>
+      <div id="compare"></div>
+    </div>
+    <div id="review" hidden><h2>候选与复评</h2><div id="ratings"></div></div>
+  </div>
+  <footer><span id="help">左键旋转 · 右键平移 · 滚轮缩放 · 点击查方块</span><span id="inspect">简化模型 · 完整材质见实拍</span></footer>
+</section>
+<aside>
+  <div class="row"><h2>实时建筑</h2><small>LIVE BUILD</small></div>
+  <p>在游戏里用木斧选区，填写在线玩家名读取范围，也可输入世界坐标。</p>
+  <div class="row"><input placeholder="玩家名" aria-label="玩家名" id="player" maxlength="16"><button id="read">读取木斧选区</button></div>
+  <label>维度<input id="dimension" value="minecraft:overworld"></label>
+  <div class="coords"><span></span><b>X</b><b>Y</b><b>Z</b>
+    <span>最小</span><input type="number" aria-label="最小 X"><input type="number" aria-label="最小 Y"><input type="number" aria-label="最小 Z">
+    <span>最大</span><input type="number" aria-label="最大 X"><input type="number" aria-label="最大 Y"><input type="number" aria-label="最大 Z">
+  </div>
+  <div class="row"><span id="extent">尚未选择范围</span><button id="copy">套用模型范围</button></div>
+  <button id="scan">扫描并显示选区实景</button>
+  <label>建筑愿望<textarea id="wish" rows="3" maxlength="200" placeholder="例如：石砌礼拜堂，细长双塔，彩窗与管风琴，留出通道。"></textarea></label>
+  <label class="check"><input type="checkbox" id="research">研究建筑范式与参考资料（联网）</label>
+  <button class="primary" id="plan">生成方案与预览</button>
+  <div class="row actions"><button id="build" disabled>确认施工</button><button id="undo" disabled>撤销本次施工</button></div>
+  <div id="log" role="status">当前为本地快照。生成方案不会施工。</div>
+  <div class="row"><a id="schem" download>下载蓝图 ↓</a><a href="/v1/vienna.jpg" target="_blank">参考照片 ↗</a></div>
+  <p>游戏内可用 /wish preview 查看本人待建方案。网页规划和游戏任务独立。</p>
+</aside>
+</main>
+<dialog><h2 id="confirmTitle"></h2><p id="confirmText"></p><form method="dialog"><button value="cancel" autofocus>取消</button> <button class="primary" value="yes">确认</button></form></dialog>
+</body></html>

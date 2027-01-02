@@ -17,6 +17,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 
 record Region(ServerLevel level, BlockPos min, BlockPos max) {
+    static final int MAX_CELLS = 2_097_152;
+    static final int MAX_CHANGES = 98_304;
     static Region parse(MinecraftServer server, JsonObject input) {
         var dimension = ResourceLocation.parse(input.get("dimension").getAsString());
         var level = server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
@@ -29,8 +31,8 @@ record Region(ServerLevel level, BlockPos min, BlockPos max) {
         }
         int x0 = min.getX() >> 4, z0 = min.getZ() >> 4;
         int x1 = max.getX() >> 4, z1 = max.getZ() >> 4;
-        if ((long) (x1 - x0 + 1) * (z1 - z0 + 1) > 128 || region.volume() > 1_048_576) {
-            throw new IllegalArgumentException("Limit is 128 chunks and 1048576 cells");
+        if ((long) (x1 - x0 + 1) * (z1 - z0 + 1) > 128 || region.volume() > MAX_CELLS) {
+            throw new IllegalArgumentException("Limit is 128 chunks and " + MAX_CELLS + " cells");
         }
         region.checkBorder();
         for (int x = x0; x <= x1; x++) {

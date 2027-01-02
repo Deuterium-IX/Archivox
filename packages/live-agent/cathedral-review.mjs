@@ -38,11 +38,11 @@ export function clearAisle(blocks){
     if(!at.has('25,0,'+z)||at.has('25,1,'+z)||at.has('25,2,'+z))throw Error('中轴道路不通 z='+z);
   }
 }
-export async function review(versions,image,wish,model=codexDesign){
+export async function review(versions,image,wish,model=codexDesign,edits){
   const last=versions.length===3;
   const prompt='你是 Minecraft 建筑摄影评委。愿望 '+JSON.stringify(wish)+'。逐一对照参考与实拍。每张四格图左上日景外观、右上中殿、左下夜间、右下朝入口看玫瑰窗。按图片顺序评价每个版本，考虑比例、窗花、祭坛、座椅、庭院和夜间采光。'+
     '返回 JSON {"ratings":[{"beauty":85,"fit":80,"comment":"中文实拍证据","suggestion":"中文建议"}],"edits":["lights","rose"]}。fit 是参考相似度与场地融合。均为0到100。'+
-    (last?'最终统一评分，无需 edits。':'根据最新实拍选择两种有效优化，已使用 '+versions.at(-1).actions.join(',')+'。仅能选 lights 走道嵌灯、rose 彩窗加紫色、runner 地毯织边、court 前庭镶边、choir 管风琴金饰、spire 塔尖金饰、arch 门拱色阶、uplights 前庭灯。避免重复。');
+    (last?'最终统一评分，无需 edits。':'根据最新实拍选择两种有效优化，已使用 '+versions.at(-1).actions.join(',')+(edits||'。仅能选 lights 走道嵌灯、rose 彩窗加紫色、runner 地毯织边、court 前庭镶边、choir 管风琴金饰、spire 塔尖金饰、arch 门拱色阶、uplights 前庭灯。避免重复。'));
   for(let i=0;i<2;i++){
     const raw=await withReference(image,model)(prompt+'共 '+versions.length+' 幅四格图，每幅对应一条评分。',versions.map(t=>t.sheet));
     try{

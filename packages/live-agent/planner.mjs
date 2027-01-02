@@ -1,8 +1,9 @@
 import { surface, renderPlan, planBridge } from "./terrain.mjs";
+import { landscapeSite } from "./landscape.mjs";
 export { renderPlan, planBridge };
 
 const AIR = "minecraft:air";
-const MAX_CHANGES = 32768;
+const MAX_CHANGES = 98304;
 const isPoint = p => Array.isArray(p) && p.length === 3 && p.every(Number.isSafeInteger);
 
 export function analyze(scan) {
@@ -85,13 +86,13 @@ function template(wish) {
 // Normalize arbitrary blueprint offsets to the lower north-west corner.
 // Missing cells and explicit air are never interpreted as demolition.
 function shape({ type = "blueprint", style = "custom", blocks }) {
-  if (!Array.isArray(blocks) || blocks.length > MAX_CHANGES) throw Error("蓝图必须为最多 32768 格的方块数组");
+  if (!Array.isArray(blocks) || blocks.length > MAX_CHANGES) throw Error("蓝图必须为最多 98304 格的方块数组");
   const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
   const occupied = new Set(), solid = [];
   for (const b of blocks) {
     if (!Array.isArray(b) || b.length !== 4 || !isPoint(b.slice(0, 3)) || typeof b[3] !== "string" ||
-        !/^minecraft:[a-z0-9_]+(?:\[[a-z0-9_]+=[a-z0-9_]+(?:,[a-z0-9_]+=[a-z0-9_]+)*\])?$/.test(b[3])) {
-      throw Error("蓝图需要 [整数dx,整数dy,整数dz,minecraft:方块状态]");
+        !/^[-a-z0-9_.]+:[a-z0-9_]+(?:\[[a-z0-9_]+=[a-z0-9_]+(?:,[a-z0-9_]+=[a-z0-9_]+)*\])?$/.test(b[3])) {
+      throw Error("蓝图需要 [整数dx,整数dy,整数dz,命名空间:方块状态]");
     }
     if (b[3] === AIR) continue;
     const key = b.slice(0, 3).join(",");
@@ -112,13 +113,13 @@ function shape({ type = "blueprint", style = "custom", blocks }) {
 
 // All candidate bounding boxes must fit on dry terrain. Prefer level sites,
 // balancing the total foundation volume against distance from the center.
-function findSite({ width, depth, top }, { min, max }, { size: [w, h, d], blocks }) {
+function findSite({ width, depth, top }, { min, max }, { size: [w, h, d], blocks }, evaluate) {
   let best;
   const base = blocks.filter(b => b[1] === 0);
   for (let z = 0; z <= depth - d; z++) {
     candidate: for (let x = 0; x <= width - w; x++) {
       const distance = Math.abs(2 * x + w - width) + Math.abs(2 * z + d - depth);
-      if (best && distance >= best.score) continue;
+      if (!evaluate && best && distance >= best.score) continue;
       let high = -Infinity, low = Infinity, sum = 0;
       for (let dz = 0; dz < d; dz++) for (let dx = 0; dx < w; dx++) {
         const col = top[(z + dz) * width + x + dx];
@@ -132,25 +133,32 @@ function findSite({ width, depth, top }, { min, max }, { size: [w, h, d], blocks
         sum += col[1];
       }
       const score = distance + 8 * (high - sum / (w * d));
-      if (best && score >= best.score) continue;
-      if (blocks.length + (high - low) * base.length > MAX_CHANGES) {
-        let count = blocks.length;
+      if (!evaluate && best && score >= best.score) continue;
+      let foundation = 0;
+      if (evaluate && base.length === w * d) foundation = high * w * d - sum;
+      else if ((evaluate && high !== low) || blocks.length + (high - low) * base.length > MAX_CHANGES) {
         for (const [dx,,dz] of base) {
-          count += high - top[(z + dz) * width + x + dx][1];
-          if (count > MAX_CHANGES) continue candidate;
+          foundation += high - top[(z + dz) * width + x + dx][1];
+          if (blocks.length + foundation > MAX_CHANGES) continue candidate;
         }
       }
-      best = { origin: [x + min[0], high + 1, z + min[2]], score };
+      if (blocks.length + foundation > MAX_CHANGES) continue;
+      const origin = [x + min[0], high + 1, z + min[2]];
+      if (evaluate) evaluate({ origin, distance, relief: high - low, foundation });
+      else best = { origin, score };
     }
   }
+  if (evaluate) return;
   if (!best) throw Error("找不到合适地基，请选取包含自然地面、总高差不超过 12 格、相邻高差不超过 4 格、无障碍且上方空间足够的区域");
   return best.origin;
 }
 
 export function plan(scan, wish, blueprint) {
   const terrain = surface(scan);
-  const design = shape(blueprint ? { blocks: blueprint.blocks } : template(wish));
-  const origin = findSite(terrain, scan, design);
+  const original = shape(blueprint ? { blocks: blueprint.blocks } : template(wish));
+  const site = landscapeSite(wish, terrain, scan, original, findSite);
+  const design = site?.design ?? original;
+  const origin = site?.origin ?? findSite(terrain, scan, design);
   const changes = [];
   for (const [dx, dy, dz, state] of design.blocks) {
     const x = origin[0] + dx, z = origin[2] + dz;
@@ -159,11 +167,12 @@ export function plan(scan, wish, blueprint) {
       for (let y = col[1] + 1; y < origin[1]; y++) changes.push([x, y, z, AIR, "minecraft:cobblestone"]);
     }
     changes.push([x, origin[1] + dy, z, AIR, state]);
-    if (changes.length > MAX_CHANGES) throw Error("施工含地基超过 32768 格，请缩小蓝图");
+    if (changes.length > MAX_CHANGES) throw Error("施工含地基超过 98304 格，请缩小蓝图");
   }
   changes.sort((a, b) => a[1] - b[1] || a[2] - b[2] || a[0] - b[0]);
   const summary = {
     type: design.type, style: design.style, origin, size: design.size,
+    ...(site && { landscape: site.landscape }),
     count: changes.length, foundation: changes.length - design.blocks.length,
   };
   return { changes, summary, svg: renderPlan(scan, changes, summary, terrain) };

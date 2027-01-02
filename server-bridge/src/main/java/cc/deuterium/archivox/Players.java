@@ -28,6 +28,9 @@ final class Players {
                     "position", new int[] {pos.getX(), pos.getY(), pos.getZ()},
                     "facing", player.getDirection().getName(), "yaw", player.getYRot(), "pitch", player.getXRot());
         }
+        if (!Wishes.allowed(player.createCommandSourceStack())) {
+            throw new IllegalArgumentException("WorldEdit selection requires an online operator");
+        }
         try {
             // Resolve against the current player world, never a stale selection from another dimension.
             Object actor = Class.forName(WE + "neoforge.NeoForgeAdapter")

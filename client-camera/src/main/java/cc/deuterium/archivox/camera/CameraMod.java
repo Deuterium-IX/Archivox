@@ -102,6 +102,32 @@ public final class CameraMod {
                 if (mc.level.hasChunkAt(mc.player.blockPosition())) reply(null);
                 return;
             }
+            // Fixed fixtures only, enabled solely in the isolated local camera profile.
+            if (action.equals("axe1") || action.equals("axe2")) {
+                boolean first = action.equals("axe1");
+                var pos = first ? new net.minecraft.core.BlockPos(4,-61,4) : new net.minecraft.core.BlockPos(27,-38,27);
+                if (!mc.player.getMainHandItem().is(net.minecraft.world.item.Items.WOODEN_AXE)
+                    || mc.gameMode==null || !mc.player.blockPosition().equals(pos.above())
+                    || mc.level.isEmptyBlock(pos)) return;
+                var up = net.minecraft.core.Direction.UP;
+                if (first) mc.gameMode.startDestroyBlock(pos,up);
+                else mc.gameMode.useItemOn(mc.player,net.minecraft.world.InteractionHand.MAIN_HAND,
+                    new net.minecraft.world.phys.BlockHitResult(pos.getCenter().add(0,.5,0),up,pos,false));
+                reply(null);
+                return;
+            }
+            if (action.startsWith("wish-")) {
+                String cmd = switch(action) {
+                    case "wish-plan" -> "wish we 设计一座石质街心花园，铺装小径和灯柱";
+                    case "wish-build" -> "wish build";
+                    case "wish-preview" -> "wish preview";
+                    case "wish-undo" -> "wish undo";
+                    default -> throw new IllegalArgumentException("Unsupported fixture");
+                };
+                mc.getConnection().sendCommand(cmd);
+                reply(null);
+                return;
+            }
             if (!action.equals("shot")) {
                 reply("Unsupported camera action");
                 return;

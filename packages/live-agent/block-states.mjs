@@ -1,6 +1,13 @@
 // 1.21.1 state domains. First values are Java defaults except leaves must be
 // explicitly persistent and fluid states are never admitted.
 const bool=['false','true'],dry=['false'];
+// Each id has a single state in this Deuterium IX pack. The server still
+// verifies registration, block entity, tick and fluid properties at runtime.
+export const decorationIds=Object.freeze([
+  'yuushya:black_bricks','yuushya:dark_square_bricks','yuushya:embbed_dark_bricks',
+  'yuushya:embbed_marble_bricks','yuushya:gray_tile','yuushya:marble_bricks_0',
+  'yuushya:pale_bricks','mcwpaths:blackstone_diamond_paving','mcwpaths:cobbled_deepslate_honeycomb_paving'
+]);
 const sides={east:bool,north:bool,south:bool,waterlogged:dry,west:bool};
 const stairs={facing:['north','east','south','west'],half:['bottom','top'],
   shape:['straight','inner_left','inner_right','outer_left','outer_right'],waterlogged:dry};
@@ -31,6 +38,7 @@ for(const name of (masonry+' '+woods).split(' ')){
 // properties whose direction changes. A double reflection keeps handedness.
 export function detailState(value,sx=1,sz=1){
   if(typeof value!=='string'||value.length>128)return;
+  if(decorationIds.includes(value))return value;
   const match=/^(?:minecraft:)?([a-z_]+)(?:\[([a-z_0-9=,]+)\])?$/.exec(value);
   if(!match)return;
   const [,name,raw]=match,schema=schemas.get(name);

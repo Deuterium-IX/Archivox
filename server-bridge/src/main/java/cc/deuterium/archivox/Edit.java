@@ -21,6 +21,8 @@ import java.util.regex.Pattern;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -53,6 +55,21 @@ final class Edit {
             + "(?:white|light_gray|gray|black|red|orange|yellow|lime|green|cyan|light_blue|blue|"
             + "purple|magenta|pink|brown)_(?:concrete|wool|terracotta|stained_glass|stained_glass_pane))");
     private record Change(BlockPos pos, BlockState before, BlockState after) {}
+
+    // Exact ids only. Do not admit arbitrary blocks from a whole mod namespace.
+    private static final Set<String> DECORATION = Set.of(
+        "yuushya:black_bricks", "yuushya:dark_square_bricks", "yuushya:embbed_dark_bricks",
+        "yuushya:embbed_marble_bricks", "yuushya:gray_tile", "yuushya:marble_bricks_0",
+        "yuushya:pale_bricks", "mcwpaths:blackstone_diamond_paving", "mcwpaths:cobbled_deepslate_honeycomb_paving");
+
+    static List<String> installedDecorations() {
+        return DECORATION.stream().filter(id -> BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse(id))
+                .map(block -> {
+                    BlockState state = block.defaultBlockState();
+                    return state.getProperties().isEmpty() && !state.hasBlockEntity()
+                        && state.getFluidState().isEmpty() && !state.isRandomlyTicking();
+                }).orElse(false)).sorted().toList();
+    }
 
     private final UUID id;
     private final Region region;
@@ -103,7 +120,7 @@ final class Edit {
         level = region.level();
         terrain = !undo && Wishes.terrainFlag(plan) ? new TerrainGuard(region) : null;
         rows = plan.getAsJsonArray("changes");
-        if (rows.isEmpty() || rows.size() > 32_768) throw new IllegalArgumentException("Expected 1..32768 changes");
+        if (rows.isEmpty() || rows.size() > Region.MAX_CHANGES) throw new IllegalArgumentException("Expected 1.." + Region.MAX_CHANGES + " changes");
     }
 
     // Called from command handlers on the server thread. No HTTP round-trip is needed
@@ -232,7 +249,8 @@ final class Edit {
     }
 
     private BlockState parse(String name) {
-        if (name.length() > 128 || !ALLOWED.matcher(name.split("\\[", 2)[0]).matches()) {
+        boolean decoration = DECORATION.contains(name);
+        if (name.length() > 128 || (!decoration && !ALLOWED.matcher(name.split("\\[", 2)[0]).matches())) {
             throw new IllegalArgumentException("Protected or unsupported material: " + name);
         }
         try {
@@ -240,6 +258,7 @@ final class Edit {
             BlockState state = BlockStateParser.parseForBlock(level.registryAccess().lookupOrThrow(Registries.BLOCK),
                     reader, false).blockState();
             if (reader.canRead() || state.hasBlockEntity() || !state.getFluidState().isEmpty()
+                    || (decoration && (!state.getProperties().isEmpty() || state.isRandomlyTicking()))
                     || (state.getBlock() instanceof LeavesBlock && !state.getValue(LeavesBlock.PERSISTENT))) {
                 throw new IllegalArgumentException("Forbidden state: " + name);
             }

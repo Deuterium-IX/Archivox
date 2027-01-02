@@ -82,6 +82,28 @@ export function simulateCandidate(scan,wish,design,{terrain=false,base=new SimWo
 export async function compete(scan,wish,{call,terrain=false,generate=codexDesign,progress=async()=>{},previous,review,capture}){
   const {dimension,min,max}=scan;
   const base=new SimWorld(scan),candidates=[],rejected=[],seen=new Set();
+  // Explicit replay never silently substitutes a prefabricated building for free design.
+  if(/^复建还愿教堂(?:$|\s)/.test(wish)){
+    if(terrain)throw Error('复建只允许补地基，请去掉 terrain');
+    await progress('正在核对模组与 99 层教堂地基…');
+    const {votiv}=await import('./votiv.mjs');
+    const design=votiv({roseRadius:7,style:'flamboyant'});
+    const {installed}=await call('palette',{});
+    const missing=new Set(design.blocks.map(b=>b[3]).filter(s=>!s.startsWith('minecraft:')&&!installed.includes(s)));
+    if(missing.size)throw Error('缺少模组方块 '+[...missing].join(' '));
+    const t=plan(scan,wish,design);
+    t.summary.habitable=true;
+    const check=assess(scan,t.changes,t.summary,{repair:false});
+    if(check.metrics.floating||check.metrics.reachableEntrances!==1||check.metrics.reachableRatio<.8)throw Error('教堂地基或入口不可达');
+    const {score,metrics,issues,repairs,deductions}=check;
+    Object.assign(t,{score,metrics,issues,repairs,deductions,preScore:score,fingerprint:digest(t.changes),
+      design:{title:'还愿教堂 · 复建',spec:design.settings}});
+    await call('validate',{dimension,min,max,changes:t.changes});
+    const audit=await call('simulate',encodeTrials(scan,[t]));
+    t.native=audit.trials[0];
+    if(!t.native?.verified||!t.native.undone||t.native.count!==t.changes.length)throw Error('教堂模拟失败');
+    return {best:t,candidates:[t],engine:audit.engine,rejected:[],attempt:1,rounds:0,source:snapshot(scan),terrain:false};
+  }
   const prompt=designBrief(scan,wish,previous,terrain)+'\n以上是单个方案的格式。最终必须输出 {"candidates":[方案A,方案B,方案C]}，恰好三个有实质差异的紧凑可施工方案。三者都必须完整满足同一愿望，不能以简化功能来提高分数。房屋标记 habitable:true，地板 y=0，北面最小 z 中点预留两格高入口，用户要求先封闭试验时初稿不留门。可进入房屋务必让地板铺满整个包围盒的 y=0（包括屋檐投影），墙从 y=1 开始，室内 y=1 至 3 留空，shell 要从 y=0 开始以免多铺一层阻塞室内。门内至少留两格进深的通道。每个方案尽量 8–20 个操作，禁止解释。';
   let feedback='',attempt=0;
   for(;attempt<3&&candidates.length<3;){

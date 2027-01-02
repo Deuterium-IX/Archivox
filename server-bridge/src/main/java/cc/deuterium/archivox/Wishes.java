@@ -20,7 +20,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 final class Wishes {
     private static final String CONSOLE = "console";
     private static final long TIMEOUT = Duration.ofMinutes(10).toNanos();
-    private static final String HELP = "/wish [terrain] [auto] [we] <愿望>。terrain 授权地形挖填，auto 自动施工，we 木斧选区。/wish preview | build | undo | cancel | status | pause | resume | abort | progress";
+    private static final String HELP = "/wish [terrain] [auto] [we|selected] <愿望>。terrain 授权地形挖填，auto 自动施工，we 或 selected 木斧选区。/wish preview | build | undo | cancel | status | pause | resume | abort | progress";
     private final Map<String, Task> tasks = new LinkedHashMap<>();
     private final Map<String, Preview> previews = new HashMap<>();
     private final Map<String, String> status = new HashMap<>();
@@ -52,9 +52,11 @@ final class Wishes {
         root.then(Commands.argument("wish", StringArgumentType.greedyString())
                 .executes(ctx -> submit(ctx.getSource(), "plan", StringArgumentType.getString(ctx, "wish"), terrain, auto, we)));
         if (!we) {
-            var selection = Commands.literal("we");
-            planning(selection,terrain,auto,true);
-            root.then(selection);
+            for (String alias : new String[]{"we","selected"}) {
+                var selection = Commands.literal(alias);
+                planning(selection,terrain,auto,true);
+                root.then(selection);
+            }
         }
         if (!auto && !we) {
             var automatic = Commands.literal("auto");
@@ -191,6 +193,9 @@ final class Wishes {
         ServerPlayer p = source.getPlayer();
         if (p == null) {
             if (selected) throw new IllegalArgumentException("WorldEdit 选区需要在线玩家。");
+            if ("2".equals(System.getenv("ARCHIVOX_CATHEDRAL"))) {
+                return box("minecraft:overworld", new int[]{0,-61,0}, new int[]{95,50,127});
+            }
             if ("1".equals(System.getenv("ARCHIVOX_CATHEDRAL"))) {
                 return box("minecraft:overworld", new int[]{0,-61,0}, new int[]{79,26,95});
             }

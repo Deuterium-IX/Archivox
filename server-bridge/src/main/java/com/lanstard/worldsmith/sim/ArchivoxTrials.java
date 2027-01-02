@@ -31,7 +31,7 @@ public final class ArchivoxTrials {
             throw new IllegalArgumentException("Outside supported simulation bounds");
         int w=x1-x0+1, d=z1-z0+1, volume=w*d*(y1-y0+1);
         JsonArray palette = input.getAsJsonArray("palette"), candidates = input.getAsJsonArray("candidates");
-        if (volume>1048576 || palette.size()>16384 || candidates.isEmpty() || candidates.size()>6)
+        if (volume>2_097_152 || palette.size()>16384 || candidates.isEmpty() || candidates.size()>6)
             throw new IllegalArgumentException("Simulation budget exceeded");
         SimWorld world = new SimWorld(new SimAssetCatalog(null));
         char[] ids=new char[palette.size()];
@@ -57,7 +57,7 @@ public final class ArchivoxTrials {
             branch.addProperty("switch",true);
             world.branch(branch);
             JsonArray rows=candidates.get(n).getAsJsonArray();
-            if (rows.isEmpty() || rows.size()>32768) throw new IllegalArgumentException("Invalid trial size");
+            if (rows.isEmpty() || rows.size()>98_304) throw new IllegalArgumentException("Invalid trial size");
             SimWorld.Edit edit=world.new Edit(world.view());
             BitSet seen=new BitSet(volume);
             for(var value:rows){

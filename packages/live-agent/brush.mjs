@@ -55,7 +55,7 @@ export function planBrush(scan,brush){
       if(!c||c[3]!=='terrain'||c[1]+1!==y||taken.has(id)||y+h-1>scan.max[1]){skipped++;continue candidate}
       ids.push(id);
     }
-    if(changes.length+blocks.length>32768)throw Error('笔刷总量超过 32768 格，请减少数量');
+    if(changes.length+blocks.length>98304)throw Error('笔刷总量超过 98304 格，请减少数量');
     centers.push([x,z]);
     for(const id of ids)taken.add(id);
     for(const [u,v,t,s] of blocks)changes.push([scan.min[0]+a+u-lo[0],y+v,scan.min[2]+b+t-lo[2],'minecraft:air',s]);

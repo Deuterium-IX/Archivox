@@ -25,7 +25,7 @@ export class SimWorld {
     const {blocks,...metadata}=scan;
     const {min,max,protectedBoxes=[]}=metadata;
     if(!point(min)||!point(max)||min.some((v,i)=>v>max[i])||
-       min.reduce((n,v,i)=>n*(max[i]-v+1),1)>1048576||!Array.isArray(blocks)||
+       min.reduce((n,v,i)=>n*(max[i]-v+1),1)>2097152||!Array.isArray(blocks)||
        !Array.isArray(protectedBoxes)||protectedBoxes.length>256||
        protectedBoxes.some(b=>!point(b?.min)||!point(b?.max)||b.min.some((v,i)=>v>b.max[i])))
       throw Error('无效的模拟选区或保护区');
@@ -65,7 +65,7 @@ export class SimWorld {
     return this.#palette[this.#head.get(this.#section(x,y,z))?.[slot(x,y,z)]??0];
   }
   apply(rows){
-    if(!Array.isArray(rows)||rows.length>32768)throw Error('模拟变更超过 32768 格');
+    if(!Array.isArray(rows)||rows.length>98304)throw Error('模拟变更超过 98304 格');
     const seen=new Set(),edits=new Map(),delta=new Map(this.#delta);
     for(const row of rows){
       if(!Array.isArray(row)||row.length!==5)throw Error('模拟变更格式错误');
@@ -84,7 +84,7 @@ export class SimWorld {
       if(original===after)delta.delete(k);
       else delta.set(k,[x,y,z,original,after]);
     }
-    if(delta.size>32768)throw Error('模拟合计超过 32768 格');
+    if(delta.size>98304)throw Error('模拟合计超过 98304 格');
     this.#head=new Map([...this.#head,...edits]);
     this.#delta=delta;
     return this;
@@ -151,7 +151,7 @@ function foundations(world,rows,repair){
       if(depth>0&&natural(world.get(x,b,z))&&(!best||depth<best.depth))best={x,b,z,depth};
       if(best?.depth===1)break;
     }
-    if(!best||supports.length+best.depth>64||rows.length+supports.length+best.depth>32768){
+    if(!best||supports.length+best.depth>64||rows.length+supports.length+best.depth>98304){
       floating+=queue.length;
       continue;
     }
@@ -170,19 +170,26 @@ function clear(world,x,y,z){
   return solid(world.get(x,y,z))&&world.get(x,y+1,z)===AIR&&world.get(x,y+2,z)===AIR;
 }
 
-// Open only an explicit north entrance on a new building, not an arbitrary
+function entrance({origin:[x,y,z],size:[w],landscape}){
+  const [a,b,c]=landscape?.entry??[x+Math.floor(w/2),y,z];
+  const [dx,dz]=({south:[0,-1],east:[-1,0],west:[1,0]})[landscape?.facing]??[0,1];
+  return i=>[a+dx*i,b,c+dz*i];
+}
+
+// Open only an explicit entrance on a new building, not an arbitrary
 // sculpture. A second candidate is evaluated before accepting the edit.
 function clearDoors(world,rows,plots){
   const proposed=new Set(rows.filter(r=>r[3]===AIR).map(r=>key(...r)));
   const cut=new Set();
-  for(const {origin:[x,y,z],size:[w,,d]} of plots){
-    const a=x+Math.floor(w/2),pending=[];
-    if(w<3||d<3||![-1,0,1].some(dy=>clear(world,a,y+dy,z-1)))continue;
-    for(let i=0;i<Math.min(5,d-1);i++){
-      const c=z+i;
+  for(const plot of plots){
+    const {size:[w,,d]}=plot;
+    const at=entrance(plot),[px,py,pz]=at(-1),pending=[];
+    if(w<3||d<3||![-1,0,1].some(dy=>clear(world,px,py+dy,pz)))continue;
+    for(let i=0;i<Math.min(5,(plot.landscape?.rotation%180?w:d)-1);i++){
+      const [a,y,c]=at(i);
       if(!solid(world.get(a,y,c)))break;
       if(clear(world,a,y,c)){
-        if(pending.length&&i>=1&&clear(world,a,y,c+1)){
+        if(pending.length&&i>=1&&clear(world,...at(i+1))){
           for(const k of pending)cut.add(k);
         }
         if(pending.length)break;
@@ -211,11 +218,13 @@ function inspect(world,rows,summary,plots){
       if(clear(world,...p))floors.set(key(...p),p);
     }
   }
-  for(const {origin:[x,y,z],size:[w,,d]} of plots){
-    const a=x+Math.floor(w/2);
-    for(const c of [z-1,z,z+1]){
+  for(const plot of plots){
+    const {origin:[x,y,z],size:[w,,d]}=plot;
+    const at=entrance(plot);
+    for(const offset of [-1,0,1]){
+      const [a,,c]=at(offset);
       const p=key(a,y,c);
-      if(c===z-1){
+      if(offset===-1){
         const h=[y,y-1,y+1].find(v=>clear(world,a,v,c));
         if(h===undefined)doors.push(null);
         else {
@@ -253,9 +262,8 @@ function inspect(world,rows,summary,plots){
   const reached=doors.filter(k=>visited.has(k)).length;
   const usable=[...inside].filter(k=>visited.has(k)).length;
   const ratio=inside.size?usable/inside.size:doors.length?reached/doors.length:connected/(floors.size||1);
-  const entrances=plots.length?plots.filter(({origin:[x,y,z],size:[w]},i)=>
-    visited.has(doors[i])&&visited.has(key(x+Math.floor(w/2),y,z))&&
-    visited.has(key(x+Math.floor(w/2),y,z+1))).length:reached;
+  const entrances=plots.length?plots.filter((plot,i)=>
+    visited.has(doors[i])&&[0,1].every(k=>visited.has(key(...entrance(plot)(k))))).length:reached;
   return {walkable:floors.size,connected,surfaces,reachableRatio:+ratio.toFixed(3),
     entrances:doors.length,reachableEntrances:entrances,interior:inside.size,reachableInterior:usable,
     headroom:floors.size,cramped,roadAccess:roads.size};

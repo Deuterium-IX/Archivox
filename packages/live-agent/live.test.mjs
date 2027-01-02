@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,readFile} from 'node:fs/promises';
+import {mkdtemp,rm,readFile,mkdir,copyFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {decodeSchematic} from '../schematic/src/sponge.ts';
@@ -21,7 +21,7 @@ async function setup(t) {
     }
     throw Error('Unexpected request');
   },dir);
-  return {call,writes,blocks};
+  return {call,writes,blocks,dir};
 }
 
 test('A changed site invalidates the preview without sending writes',async t=>{
@@ -46,4 +46,15 @@ test('An Agent design round-trips to Sponge and missing placements are reported'
 test('Import is limited to inbox filenames',async t=>{
   const {call}=await setup(t);
   await assert.rejects(call('generate_plan',{...box,schematic:'../outside.schem'}),/filename/);
+});
+test('Sponge import accepts supported namespaces only',async t=>{
+  const {call,dir}=await setup(t);
+  await mkdir(join(dir,'inbox'));
+  for(const id of ['yuushya:black_bricks','other:unverified']){
+    const {schematicPath}=await call('generate_plan',{...box,blocks:[[0,0,0,id]]});
+    await copyFile(schematicPath,join(dir,'inbox','mod.schem'));
+    const read=call('generate_plan',{...box,schematic:'mod.schem'});
+    if(id.includes('unverified'))await assert.rejects(read,/static schematic/);
+    else assert.equal((await read).materials[id],1);
+  }
 });

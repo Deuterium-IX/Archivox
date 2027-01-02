@@ -32,7 +32,7 @@ import org.slf4j.Logger;
 public final class ArchivoxBridge {
     static final Logger LOG = LogUtils.getLogger();
     static final Gson JSON = new Gson();
-    private static final int MAX_BYTES = 8 * 1024 * 1024;
+    private static final int MAX_BYTES = 32 * 1024 * 1024;
     private HttpServer http;
     private ExecutorService worker;
     private volatile boolean stopping;
@@ -108,7 +108,7 @@ public final class ArchivoxBridge {
             }
             byte[] bytes = exchange.getRequestBody().readNBytes(MAX_BYTES + 1);
             if (bytes.length > MAX_BYTES) {
-                respond(exchange, 413, Map.of("error", "Request exceeds 8 MiB"));
+                respond(exchange, 413, Map.of("error", "Request exceeds 32 MiB"));
                 return;
             }
             JsonObject request;
@@ -188,6 +188,7 @@ public final class ArchivoxBridge {
         Object advance(MinecraftServer server, Wishes wishes) throws Exception {
             return switch (path) {
                 case "/poll" -> wishes.poll(server);
+                case "/palette" -> Map.of("installed", Edit.installedDecorations());
                 case "/reply" -> wishes.reply(server, request);
                 case "/player", "/selection" -> Players.inspect(server, request, path.equals("/selection"));
                 case "/scan" -> {

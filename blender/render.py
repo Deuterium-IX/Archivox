@@ -15,6 +15,8 @@ from models import Library, mesh_data
 parser=argparse.ArgumentParser()
 parser.add_argument('--input',type=Path,required=True)
 parser.add_argument('--jar',type=Path,required=True)
+parser.add_argument('--mods',type=Path)
+parser.add_argument('--preset',choices=['cathedral','cathedral2'],default='cathedral')
 parser.add_argument('--out',type=Path,required=True)
 parser.add_argument('--origin',nargs=3,type=int,default=[0,0,0])
 parser.add_argument('--size',type=int,default=2560)
@@ -30,7 +32,7 @@ for item in args.views:
     if not item.isascii() or not item.isalnum():parser.error("Invalid view name")
 args.out=args.out.resolve()
 args.out.mkdir(parents=True,exist_ok=True)
-lib=Library(args.jar)
+lib=Library(args.jar,args.mods)
 source=args.input.read_bytes()
 site=json.loads(source.decode('utf-8-sig'))
 rows=site['blocks']
@@ -91,8 +93,8 @@ def material(path,folder):
         return n
     nt.nodes.clear()
     out=node('OutputMaterial',480,0)
-    local=Path(folder)/(name+'.png')
-    local.write_bytes(lib.files.read('assets/minecraft/textures/'+path+'.png'))
+    local=Path(folder)/(hashlib.sha256(path.encode()).hexdigest()[:20]+'.png')
+    local.write_bytes(lib.resource('textures',path,'png'))
     img=bpy.data.images.load(str(local))
     # Some animated blocks use a vertical sprite strip. Display frame zero.
     w,h=img.size
@@ -158,6 +160,7 @@ with tempfile.TemporaryDirectory() as folder:
         add(path,mesh)
 print('Meshes',len(groups),'quads',sum(len(q) for _,q,_ in groups.values()),flush=True)
 manifest={'sha256':hashlib.sha256(source).hexdigest(),'origin':origin,
+          'preset':args.preset,'assets':{ns:Path(f.filename).name for ns,f in lib.archives.items()},
           'blender':bpy.app.version_string,'blocks':len(rows),'quads':sum(len(q) for _,q,_ in groups.values()),
           'textures':sorted(groups),'fallback':sorted(lib.fallback),'samples':args.samples,'views':{}}
 scene['site_sha256']=manifest['sha256']
@@ -201,8 +204,10 @@ if bpy.data.materials.get('grass_block_top'):
     plane=bpy.data.meshes.new('Flat world horizon')
     plane.from_pydata([(-800,-800,-.015),(800,-800,-.015),(800,800,-.015),(-800,800,-.015)],[],[(0,1,2,3)])
     plane.uv_layers.new().data.foreach_set('uv',[-800,-800,800,-800,800,800,-800,800])
-    distant=bpy.data.materials['grass_block_top'].copy()
-    distant.name='Studio horizon'
+    distant=bpy.data.materials['grass_block_top']
+    if args.preset=='cathedral':
+        distant=distant.copy()
+        distant.name='Studio horizon'
     nt=distant.node_tree
     mist=nt.nodes.new('ShaderNodeMapRange')
     mist.interpolation_type='SMOOTHSTEP'
@@ -244,6 +249,20 @@ poses={
  'transept':((23.5,3,29),(28,15,53),16),
  'rose':((25.5,14,21),(25.5,21,11),16)
 }
+if args.preset=='cathedral2':
+    for z in (33,45,81):
+        light('Chandelier bounce','POINT',(32.5,13,z+.5),320 if z==81 else 800,(1,.68,.36),size=2)
+    poses={
+        'cover':((-27,26,-55),(32.5,43,30),26),
+        'dusk':((88,26,-53),(32.5,43,30),25),
+        'spire':((-23,61,-46),(32.5,44,25),25),
+        'front':((32.5,32,-69),(32.5,41,16),26),
+        'nave':((32.5,3.65,19.5),(32.5,17,78),14),
+        'altar':((31.5,4.6,72),(32.5,8,85),17),
+        'loft':((36.5,5.5,39),(32.5,16,12),16),
+        'transept':((30,3,53),(35,16,76),16),
+        'rose':((32.5,18,28),(32.5,23,12),18)
+    }
 def camera(name,pose):
     pos,target,lens=pose
     data=bpy.data.cameras.new(name)
@@ -271,6 +290,7 @@ for i,view in enumerate(args.views):
     if bpy.data.materials.get('grass_block_top'):
         scatter.inputs[0].default_value=(.094,.078,.108,1) if dusk else (.4,.59,.74,1)
     scene.view_settings.exposure=1.3 if inside else 1.0 if dusk else -.4
+    if args.preset=='cathedral2' and dusk:scene.view_settings.exposure=1.6
     scene.render.resolution_x=args.size
     scene.render.resolution_y=round(args.size/aspect)
     scene.render.filepath=str(args.out/(view+'.png'))

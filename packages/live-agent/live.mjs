@@ -1,3 +1,4 @@
+import {decorationIds} from './block-states.mjs';
 import {sameSite} from './trials.mjs';
 import {SimWorld} from './simulator.mjs';
 import { randomUUID } from 'node:crypto';
@@ -26,7 +27,8 @@ async function loadBlueprint(dir, name) {
   if ((await stat(file)).size > 16777216) throw Error('Schematic exceeds 16 MiB');
   const { decodeSchematic } = await import('../schematic/src/sponge.ts');
   const doc = await decodeSchematic(await readFile(file));
-  if (doc.blocks.some(b => b.entity) || doc.original?.Entities?.length || doc.warnings.length)
+  if (doc.blocks.some(b => b.entity || (!b.state.startsWith('minecraft:')&&!decorationIds.includes(b.state))) ||
+      doc.original?.Entities?.length || doc.warnings.some(w=>!w.startsWith('Preserved block data from custom namespaces: ')))
     throw Error('Use a static schematic without entities or import warnings');
   return { blocks: doc.blocks.map(({x,y,z,state}) => [x,y,z,state]) };
 }
@@ -39,7 +41,7 @@ const tools = [
   ['get_player_position','Read online player position, dimension and facing.',{player:string}],
   ['get_selection','Read a cuboid WorldEdit selection for an online player.',{player:string}],
   ['scan_region','Analyze terrain in an inclusive XYZ box. Include ground. Optional detail: columns or blocks, paginated.',{...region, detail:{enum:['columns','blocks'],type:'string'},offset:{type:'integer',minimum:0}},bounds],
-  ['generate_plan','Preview only. Template wish, relative [x,y,z,state] blocks, .schem inbox filename, brush {ops,spacing,path:[[x,z],...] or count}, bridge {axis,width,style}, or district {lots:[{name,copies,ops}],road,brush:{spacing,ops}}. Returns id, materials and SVG path.',{...region,wish:string,bridge:{type:'object'},district:{type:'object'},brush:{type:'object'},blocks:{type:'array',items:{type:'array',minItems:4,maxItems:4},maxItems:32768},schematic:string},bounds],
+  ['generate_plan','Preview only. Template wish, relative [x,y,z,state] blocks, .schem inbox filename, brush {ops,spacing,path:[[x,z],...] or count}, bridge {axis,width,style}, or district {lots:[{name,copies,ops}],road,brush:{spacing,ops}}. Returns id, materials and SVG path.',{...region,wish:string,bridge:{type:'object'},district:{type:'object'},brush:{type:'object'},blocks:{type:'array',items:{type:'array',minItems:4,maxItems:4},maxItems:98304},schematic:string},bounds],
   ['validate_build','Rescan the whole selection and check the pending plan.',{id:string},['id']],
   ['execute_build','Apply one approved preview by id, then verify. Requires explicit build authorization.',{id:string},['id']],
   ['undo_build','Revert a completed build using its server receipt id.',{id:string},['id']]

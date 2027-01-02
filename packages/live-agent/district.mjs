@@ -81,7 +81,7 @@ export function planDistrict(scan,spec){
     if(!Number.isInteger(copies)||copies<1||buildings.length+copies>16)throw Error('最多 16 座建筑');
     const {blocks}=compileDesign(lot);
     total+=blocks.length*copies;
-    if(total>32768)throw Error('聚落建筑合计超过 32768 格');
+    if(total>98304)throw Error('聚落建筑合计超过 98304 格');
     const {size}=footprint(blocks);
     for(let i=0;i<copies;i++)buildings.push({name:String(lot.name||'建筑').slice(0,32),blocks,size});
   }
@@ -122,10 +122,10 @@ export function planDistrict(scan,spec){
         placed=true;stamped++;break;
       }
       if(!placed)skipped++;
-      if(changes.length>32768)throw Error('含道路与沿线结构超过 32768 格');
+      if(changes.length>98304)throw Error('含道路与沿线结构超过 98304 格');
     }
   }
-  if(changes.length>32768)throw Error('总施工量超过 32768 格');
+  if(changes.length>98304)throw Error('总施工量超过 98304 格');
   changes.sort((a,b)=>a[1]-b[1]||a[2]-b[2]||a[0]-b[0]);
   const {size,min:origin}=footprint(changes);
   const summary={type:'district',style:'custom',count:changes.length,size,origin,

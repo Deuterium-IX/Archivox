@@ -7,14 +7,14 @@ import { compileDesign } from "./geometry.mjs";
  */
 const AIR = "minecraft:air";
 const NATURAL = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|podzol|mycelium|stone|granite|diorite|andesite|deepslate|sand|red_sand|gravel|clay|mud|snow_block|terracotta|moss_block|netherrack|end_stone)$/;
-const MAX_CHANGES = 32768;
+const MAX_CHANGES = 98304;
 const isPoint = p => Array.isArray(p) && p.length === 3 && p.every(Number.isSafeInteger);
 const nameOf = state => state.split("[", 1)[0];
 
 export function surface({ min, max, blocks, protectedBoxes = [] }) {
   if (!isPoint(min) || !isPoint(max) || !Array.isArray(blocks)) throw Error("无效的扫描数据");
   const [width, height, depth] = min.map((v, i) => max[i] - v + 1);
-  if (Math.min(width, height, depth) < 1 || width * height * depth > 1048576 ||
+  if (Math.min(width, height, depth) < 1 || width * height * depth > 2097152 ||
       width * depth > 128 * 256 || blocks.length > width * height * depth) throw Error("扫描范围无效或过大");
   const top = new Array(width * depth);
   for (const [x, y, z, state] of blocks) {
@@ -211,7 +211,7 @@ export function planBridge(scan,{axis="auto",width=5,style="stone",material}={})
       }
     }
   }
-  if (changes.length>MAX_CHANGES) throw Error("桥梁超出 32768 格预算");
+  if (changes.length>MAX_CHANGES) throw Error("桥梁超出 98304 格预算");
   changes.sort((a,b)=>a[1]-b[1] || a[2]-b[2] || a[0]-b[0]);
   const [x,,z]=at(start,0), y=changes[0][1];
   const [X,,Z]=at(end,width-1);

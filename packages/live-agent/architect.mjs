@@ -24,7 +24,7 @@ export function terrainBrief(scan) {
   return {width,depth,headroom:scan.max[1]-surfaceMax,lowestSurface:surfaceMin-scan.min[1],step,rows:cells};
 }
 
-export async function codexDesign(prompt,images=[]) {
+export async function codexDesign(prompt,images=[],{research=false}={}) {
   const cwd=await mkdtemp(join(tmpdir(),'archivox-wish-'));
   try {
     const env={...process.env};
@@ -32,7 +32,7 @@ export async function codexDesign(prompt,images=[]) {
     delete env.ARCHIVOX_PORT;
     const args=['exec','--ephemeral','--skip-git-repo-check','--sandbox','read-only',
       '--disable','shell_tool','--disable','unified_exec','--disable','plugins','--disable','multi_agent',
-      '-c','web_search="disabled"','-c','model_reasoning_effort="low"','--json'];
+      '-c',research?'web_search="live"':'web_search="disabled"','-c','model_reasoning_effort="low"','--json'];
     for(const [i,png] of images.entries()){
       const path=join(cwd,'view-'+(i+1)+(png[0]===255?'.jpg':'.png'));
       await writeFile(path,png);
@@ -55,6 +55,7 @@ export async function codexDesign(prompt,images=[]) {
         if(code!==0)return reject(Error('Codex 请求失败或超时，请检查登录状态和网络。'));
         try {
           const events=output.trim().split(/\r?\n/).map(line=>JSON.parse(line));
+          if(research&&!events.some(e=>e.item?.type==='web_search'))throw Error('缺少实际搜索记录');
           const answer=events.findLast(e=>e.type==='item.completed' && e.item?.type==='agent_message');
           resolve(answer.item.text.trim().replace(/^```(?:json)?\s*|\s*```$/gi,''));
         } catch {reject(Error('模型未返回设计。'))}

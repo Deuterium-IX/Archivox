@@ -20,15 +20,16 @@ const stamp=Date.now(),token=randomBytes(32).toString('hex');
 process.env.ARCHIVOX_TOKEN=token;
 process.env.ARCHIVOX_PORT='18778';
 const env=Object.fromEntries(['SystemRoot','Path','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','ARCHIVOX_PORT','ARCHIVOX_TOKEN'].map(k=>[k,process.env[k]]));
-const large=process.argv.includes('--cathedral');
-if(large)env.ARCHIVOX_CATHEDRAL='1';
+const votive=process.argv.includes('--votive');
+const large=votive||process.argv.includes('--cathedral');
+if(large)env.ARCHIVOX_CATHEDRAL=votive?'2':'1';
 const java=join(process.env.JAVA_HOME,'bin/java.exe');
 const server=spawn(java,['-Xms1G','-Xmx6G','-Djava.awt.headless=true','-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Duser.language=en','-Djdk.net.hosts.file=local.hosts','@libraries/net/neoforged/neoforge/21.1.248/win_args.txt','nogui','--world','ax-studio-'+stamp],{cwd,env,windowsHide:true,stdio:['pipe','inherit','inherit']});
 const end=once(server,'exit');
 server.stdin.on('error',()=>{});
 const send=line=>server.stdin.write(line+'\n');
 process.once('SIGINT',()=>send('stop'));
-const box=large?{dimension:'minecraft:overworld',min:[0,-61,0],max:[79,26,95]}:{dimension:'minecraft:overworld',min:[0,-64,0],max:[31,-25,31]};
+const box=votive?{dimension:'minecraft:overworld',min:[0,-61,0],max:[95,50,127]}:large?{dimension:'minecraft:overworld',min:[0,-61,0],max:[79,26,95]}:{dimension:'minecraft:overworld',min:[0,-64,0],max:[31,-25,31]};
 async function ready(){
   for(let n=0;n<360&&server.exitCode===null;n++){
     try{await request('poll',{});return}catch{await wait(1000)}
@@ -37,7 +38,7 @@ async function ready(){
 }
 try{
   await ready();
-  for(const line of [large?'forceload add -32 -64 111 111':'forceload add 0 0 31 31','gamerule randomTickSpeed 0','gamerule doMobSpawning false','gamerule doDaylightCycle false','gamerule doWeatherCycle false','weather clear','time set 2000','setworldspawn 16 -60 16'])send(line);
+  for(const line of [votive?'forceload add -32 -64 127 127':large?'forceload add -32 -64 111 111':'forceload add 0 0 31 31','gamerule randomTickSpeed 0','gamerule doMobSpawning false','gamerule doDaylightCycle false','gamerule doWeatherCycle false','weather clear','time set 2000','setworldspawn 16 -60 16'])send(line);
   await wait(2500);
   if(!large){
     send('fill 0 -61 0 31 -58 31 minecraft:dirt');
@@ -62,7 +63,7 @@ try{
     }
     if(input.stop)break;
     try{
-      const {inspectWorld}=await import((large?'./cathedral-run.mjs':'./inspect-world.mjs')+'?run='+Date.now());
+      const {inspectWorld}=await import((votive?(input.axe?'./axe-run.mjs':'./vienna-run.mjs'):large?'./cathedral-run.mjs':'./inspect-world.mjs')+'?run='+Date.now());
       await inspectWorld({request,send,box,baseline,dir,input});
       if(single&&input.keep){
         const reader=createInterface({input:process.stdin,output:process.stdout});

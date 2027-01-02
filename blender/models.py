@@ -31,16 +31,31 @@ def matches(cond, props):
     return True
 
 class Library:
-    def __init__(self, jar):
-        self.files=ZipFile(jar)
+    def __init__(self, jar, mods=None):
+        self.archives={'minecraft':ZipFile(jar)}
+        if mods:
+            if not mods.is_dir():
+                raise FileNotFoundError(mods)
+            for ns,pattern in [('yuushya','*yuushya-*.jar'),('mcwpaths','*mcwpaths-*.jar')]:
+                for file in sorted(mods.glob(pattern)):
+                    archive=ZipFile(file)
+                    if any(p.startswith(f'assets/{ns}/blockstates/') for p in archive.namelist()):
+                        self.archives[ns]=archive
+                        break
+                    archive.close()
         self.fallback=set()
 
+    def resource(self, folder, name, ext):
+        ns,_,path=name.rpartition(':')
+        ns=ns or 'minecraft'
+        return self.archives[ns].read(f'assets/{ns}/{folder}/{path}.{ext}')
+
     @lru_cache(None)
-    def load(self, path):
-        return json.loads(self.files.read('assets/minecraft/'+path+'.json'))
+    def load(self, folder, name):
+        return json.loads(self.resource(folder,name,'json'))
 
     def selections(self,name,props):
-        data=self.load('blockstates/'+name)
+        data=self.load('blockstates',name)
         for cond, model in data.get('variants',{}).items():
             if matches(dict(part.split('=') for part in cond.split(',') if part),props):
                 yield model
@@ -51,7 +66,7 @@ class Library:
 
     @lru_cache(None)
     def model(self, name):
-        data=self.load('models/'+strip(name))
+        data=self.load('models',name)
         tex, boxes=self.model(data['parent']) if 'parent' in data else ({},[])
         return {**tex,**data.get('textures',{})}, data.get('elements',boxes)
 
@@ -111,6 +126,7 @@ class Library:
         return faces
 
 def solid(state):
+    if state.startswith('mcwpaths:'):return False
     name=state.partition('[')[0]
     return not any(s in name for s in ('glass','lantern','chain','_stairs','_slab','leaves','_fence','pane','_wall','water','lava','bars','trapdoor','carpet','flower','torch','iron_bars')) or name.endswith('sea_lantern')
 
