@@ -12,7 +12,8 @@ import { createWorker,serve } from './wishes.mjs';
 
 const cwd=resolve(process.argv[2]||'../dx-server');
 const urban=process.argv.includes('--urban');
-const trials=process.argv.includes("--trials");
+const visual=process.argv.includes("--visual");
+const trials=visual||process.argv.includes("--trials");
 const smoke=trials||urban||process.argv.includes('--smoke');
 const props=await readFile(join(cwd,'server.properties'),'utf8');
 assert(/^server-ip=127\.0\.0\.1\r?$/m.test(props) && /^level-type=minecraft\\?:flat\r?$/m.test(props),'Requires loopback superflat test server');
@@ -54,11 +55,37 @@ async function check(){
   if(trials){
     send('fill 0 -61 0 31 -58 31 minecraft:dirt');
     send('fill 0 -57 0 31 -57 31 minecraft:grass_block');
+    if(visual){
+      send('fill 0 -57 0 1 -57 31 minecraft:water');
+      for(const [x,z] of [[4,4],[27,5],[26,27]]){
+        send('fill '+x+' -56 '+z+' '+x+' -53 '+z+' minecraft:birch_log');
+        send('fill '+(x-2)+' -52 '+(z-2)+' '+(x+2)+' -50 '+(z+2)+' minecraft:birch_leaves[persistent=true]');
+      }
+    }
     await wait(1200);
     const full={...box,min:[0,-64,0]};
     const baseline=(await request('scan',full)).blocks;
-    const p=await command('terrain auto 在选区中心削低两格做圆形下沉花园，半径约11格，中心留平地。建一座有屋顶和窗的中式茶室，宽深7到9格。三案均用 lower 和 ops，初稿四壁封闭让模拟器自动开北门。','plan');
-    assert(p.land.cut>0 && p.type!=='sculpt');
+    if(visual){
+      assert(baseline.some(b=>b[3].startsWith('minecraft:water')));
+      assert(baseline.some(b=>b[3].startsWith('minecraft:birch_leaves')));
+    }
+    const p=await command(visual?
+      'terrain auto 在中心抬高两格形成半径约11格的圆形草坡，坡顶建一座有玻璃观景窗、分层屋檐和暖光的日式山居茶室，宽深9格，留北门，使用raise和ops。':
+      'terrain auto 在选区中心削低两格做圆形下沉花园，半径约11格，中心留平地。建一座有屋顶和窗的中式茶室，宽深7到9格。三案均用 lower 和 ops，初稿四壁封闭让模拟器自动开北门。','plan');
+    if(visual){
+      assert.equal(p.rounds,2);
+      const saved=JSON.parse(await readFile(p.reportPath.replace(/\.html$/,'.json'),'utf8'));
+      assert.equal(saved.details[0].score,p.score);
+      assert.equal(saved.details.length,p.trials.length);
+      for(const version of saved.details){
+        assert.equal(version.history.length,3-version.visual.round);
+        const png=await readFile(p.reportPath.replace(/\.trials\.html$/,'.'+version.visual.id+'.png'));
+        assert.equal(png.toString('ascii',1,4),'PNG');
+      }
+      assert(p.trials.every(t=>t.visual.comment&&t.visual.suggestion));
+      for(const round of [0,1,2])assert(p.trials.some(t=>t.visual.round===round));
+    }
+    assert((visual?p.land.raised:p.land.cut)>0 && p.type!=='sculpt');
     assert(p.trials.length>=2 && p.trials.every(t=>t.native.verified&&t.native.undone&&t.score<=p.score));
     assert.deepEqual((await request('scan',full)).blocks,baseline);
     const built=await command(null,'build');

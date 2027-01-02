@@ -29,7 +29,14 @@ test('Wish preview, build, and undo bind distinct command jobs and owner',async 
   const dir=await mkdtemp(join(tmpdir(),'ax-wish-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   let placed=[];
-  const worker=createWorker({dir,generate:async()=>JSON.stringify({candidates:[4,5,6].map(h=>({ops:[["arch","orange_concrete",0,0,0,6,h,0]]}))}),call:async(route,req)=>{
+  const worker=createWorker({dir,review:async(_,images)=>{
+    const n=images.length;
+    for(const image of images)assert.equal(image.toString('ascii',1,4),'PNG');
+    return JSON.stringify({
+      ratings:images.map((_,i)=>({id:'V'+(i+1),beauty:95-i*5,fit:80,comment:'层次明确',suggestion:'增加侧翼'})),
+      edits:[{parent:'V1',append:[['box',n===3?'stone':'quartz_block',0,0,1,1,0,1]]}]
+    });
+  },generate:async()=>JSON.stringify({candidates:[4,5,6].map(h=>({ops:[["arch","orange_concrete",0,0,0,6,h,0]]}))}),call:async(route,req)=>{
     if(route==='simulate')return {engine:'mock',trials:req.candidates.map(c=>({verified:true,undone:true,count:c.length}))};
     if(route==='scan')return {blocks:scan.blocks.concat(placed)};
     if(route==='reply'||route==='validate')return {};
@@ -44,7 +51,9 @@ test('Wish preview, build, and undo bind distinct command jobs and owner',async 
     return {id:req.id};
   }});
   const p=await worker({...box,job:'one',player:'a',action:'plan',wish:'彩虹'});
-  assert.equal(p.trials.length,3);
+  assert.equal(p.trials.length,5);
+  assert.equal(p.rounds,2);
+  assert.equal(p.trials[0].visual.id,'V1');
   assert.match(await readFile(p.reportPath,'utf8'),/首选/);
   assert.match(await readFile(p.modelView,'utf8'),/<svg/);
   assert.equal(placed.length,0);

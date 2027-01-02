@@ -79,7 +79,7 @@ export function simulateCandidate(scan,wish,design,{terrain=false,base=new SimWo
     deductions:{...deductions,terrainVolume:earth,siteSlope:slope,skipped,shortfall},fingerprint:digest(changes)};
 }
 
-export async function compete(scan,wish,{call,terrain=false,generate=codexDesign,progress=async()=>{},previous}){
+export async function compete(scan,wish,{call,terrain=false,generate=codexDesign,progress=async()=>{},previous,review}){
   const {dimension,min,max}=scan;
   const base=new SimWorld(scan),candidates=[],rejected=[],seen=new Set();
   const prompt=designBrief(scan,wish,previous,terrain)+'\n以上是单个方案的格式。最终必须输出 {"candidates":[方案A,方案B,方案C]}，恰好三个有实质差异的紧凑可施工方案。三者都必须完整满足同一愿望，不能以简化功能来提高分数。房屋标记 habitable:true，地板 y=0，北面最小 z 中点预留两格高入口，用户要求先封闭试验时初稿不留门。可进入房屋务必让地板铺满整个包围盒的 y=0（包括屋檐投影），墙从 y=1 开始，室内 y=1 至 3 留空，shell 要从 y=0 开始以免多铺一层阻塞室内。门内至少留两格进深的通道。每个方案尽量 8–20 个操作，禁止解释。';
@@ -113,17 +113,34 @@ export async function compete(scan,wish,{call,terrain=false,generate=codexDesign
   }
   if(candidates.length<2)throw Error('不足两个不同的合格方案，停止施工。'+(rejected.at(-1)?.reason??''));
   await progress('正在用 WorldSmith 对 '+candidates.length+' 个方案分支写入、回读和撤销…');
-  const audit=await call('simulate',encodeTrials(scan,candidates));
-  if(audit.trials?.length!==candidates.length)throw Error('WorldSmith 未完成全部试建');
-  candidates.forEach((trial,i)=>{
-    const result=audit.trials[i];
-    if(!result.verified||!result.undone||result.count!==trial.changes.length)throw Error('WorldSmith 试建未通过');
-    trial.native=result;
-  });
+  async function auditBatch(batch){
+    const audit=await call('simulate',encodeTrials(scan,batch));
+    if(audit.trials?.length!==batch.length)throw Error('WorldSmith 未完成全部试建');
+    batch.forEach((trial,i)=>{
+      const result=audit.trials[i];
+      if(!result.verified||!result.undone||result.count!==trial.changes.length)throw Error('WorldSmith 试建未通过');
+      trial.native=result;
+    });
+    return audit.engine;
+  }
+  const engine=await auditBatch(candidates);
+  let rounds=0;
+  if(review){
+    const {refine}=await import('./vision.mjs');
+    rounds=await refine({scan,wish,terrain,candidates,rejected,review,progress,
+      async simulate(design){
+        const trial=simulateCandidate(scan,wish,design,{terrain,base});
+        if(seen.has(trial.fingerprint))throw Error('新方案重复');
+        await call('validate',{dimension,min,max,terrain,changes:trial.changes});
+        await auditBatch([trial]);
+        seen.add(trial.fingerprint);
+        return trial;
+      }});
+  }
   candidates.sort((a,b)=>b.score-a.score||a.changes.length-b.changes.length);
   const best=candidates[0];
   best.svg=renderPlan(scan,best.changes,best.summary);
-  return {best,candidates,rejected,attempt,engine:audit.engine,source:snapshot(scan),terrain};
+  return {best,candidates,rejected,attempt,engine,rounds,source:snapshot(scan),terrain};
 }
 
 export function sameSite(scan,competition){

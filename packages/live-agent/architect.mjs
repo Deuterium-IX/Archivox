@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { instructions, compileDesign } from './geometry.mjs';
@@ -8,7 +8,7 @@ import { districtGuide,planDistrict } from './district.mjs';
 import { brushGuide,planBrush } from './brush.mjs';
 import { sculptGuide } from './sculpt.mjs';
 
-// Only aggregate terrain leaves the machine. No world coordinates, player name or NBT.
+// The text brief uses relative terrain. Visual review also sends rendered site views.
 export function terrainBrief(scan) {
   const {columns,surfaceMin,surfaceMax}=analyze(scan);
   if(surfaceMin===null) throw Error('没有可施工地面，请重新选择含地表的区域。');
@@ -24,7 +24,7 @@ export function terrainBrief(scan) {
   return {width,depth,headroom:scan.max[1]-surfaceMax,lowestSurface:surfaceMin-scan.min[1],step,rows:cells};
 }
 
-export async function codexDesign(prompt) {
+export async function codexDesign(prompt,images=[]) {
   const cwd=await mkdtemp(join(tmpdir(),'archivox-wish-'));
   try {
     const env={...process.env};
@@ -32,7 +32,13 @@ export async function codexDesign(prompt) {
     delete env.ARCHIVOX_PORT;
     const args=['exec','--ephemeral','--skip-git-repo-check','--sandbox','read-only',
       '--disable','shell_tool','--disable','unified_exec','--disable','plugins','--disable','multi_agent',
-      '-c','web_search="disabled"','-c','model_reasoning_effort="low"','--json','-'];
+      '-c','web_search="disabled"','-c','model_reasoning_effort="low"','--json'];
+    for(const [i,png] of images.entries()){
+      const path=join(cwd,'view-'+(i+1)+'.png');
+      await writeFile(path,png);
+      args.push('--image',path);
+    }
+    args.push('--','-');
     return await new Promise((resolve,reject)=>{
       const child=spawn(process.env.ARCHIVOX_CODEX || 'codex',args,{cwd,env,windowsHide:true,timeout:150000});
       let output='';

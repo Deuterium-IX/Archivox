@@ -2,11 +2,12 @@ import { resolve,join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createAgent,request } from './live.mjs';
+import { codexDesign } from './architect.mjs';
 import { compete } from './trials.mjs';
 import { report } from './report.mjs';
 import { isometric } from './isometric.mjs';
 
-export function createWorker({call=request,generate,dir=resolve(process.env.ARCHIVOX_HOME||'.archivox-live')}={}) {
+export function createWorker({call=request,generate,review=codexDesign,dir=resolve(process.env.ARCHIVOX_HOME||'.archivox-live')}={}) {
   const live=createAgent(call,dir);
   const users=new Map();
   return async task=>{
@@ -45,7 +46,7 @@ export function createWorker({call=request,generate,dir=resolve(process.env.ARCH
       state.preview=null;
       const scan={...box,...await call('scan',box)};
       const terrain=task.terrain===true;
-      const competition=await compete(scan,wish,{call,terrain,previous,generate,progress:message=>reply(message,{done:false})});
+      const competition=await compete(scan,wish,{call,terrain,previous,generate,review,progress:message=>reply(message,{done:false})});
       const {best,attempt,engine}=competition;
       const {design,score}=best;
       let ghost,site;
@@ -62,11 +63,11 @@ export function createWorker({call=request,generate,dir=resolve(process.env.ARCH
         preview.type==='district'?' · '+preview.plots.length+' 栋，沿路 '+preview.stamped+' 件':
         preview.type==='bridge'?' · 跨水 '+preview.waterSpan+' 格':'';
       const message=design.title+detail+' · '+preview.size.join('×')+' · '+preview.count+' 格 · 起点 '+preview.origin.join(', ')+
-        ' · 试建评分 '+trials.map(t=>t.score).join('/')+' · 首选返修 '+best.repairs.length+' 项'+
+        ' · 试建评分 '+trials.map(t=>t.score).join('/')+' · 视觉迭代 '+competition.rounds+' 轮 · 美观 '+best.visual.beauty+' · 融合 '+best.visual.fit+
         (task.auto?'，即将自动施工。':'。/wish preview 显隐，/wish build 施工，/wish cancel 取消。');
       await reply(message,{planId:preview.id,terrain,ghost:terrain?best.changes:ghost});
       state.preview={...preview,design};
-      return {action,...preview,modelView,terrainView,attempt,engine,score,trials,reportPath,title:design.title};
+      return {action,...preview,modelView,terrainView,attempt,engine,rounds:competition.rounds,score,trials,reportPath,title:design.title};
     } catch(e) {
       await reply('未完成：'+e.message.slice(0,240),{ok:false}).catch(()=>{});
       throw e;
