@@ -10,6 +10,9 @@ const same=(a,b)=>a.dimension===b.dimension&&JSON.stringify([a.min,a.max])===JSO
 const validID=id=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id);
 const modes=['fast','dynamic','cinematic'];
 const messages=[
+  [/material revision conflict/i,'材料偏好已在另一处更改，请重新读取方块目录'],
+  [/material disabled/i,'该材料已被停用，请检查方块与模组设置'],
+  [/material|registered block/i,'服务器无法识别该材料，请重新扫描客户端并确认服务端已安装'],
   [/nothing to undo|nothing to redo|stack top/i,'当前版本没有可执行的历史操作，请刷新施工历史'],
   [/conflict at|unexpected block|occupied by/i,'现场方块或占用情况已改变，已停止操作，请检查现场'],
   [/region lease|matching snapshot/i,'请先锁定当前共享快照'],
@@ -125,7 +128,7 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
   const tick=()=>task??=(update().finally(()=>{task=null}));
   async function loop(){await tick();if(!closed)timer=setTimeout(loop,1250).unref()}
   async function operation(route,body={}){
-    const writing=!['library','compare','history'].includes(route);
+    const writing=!['library','compare','history','materials'].includes(route);
     if(blocked)throw new Problem('正在处理，请稍候');
     if(writing)blocked=true;
     const session=auth;
@@ -141,6 +144,14 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
         await persist();void tick();return {ok:true,player:auth.player};
       }
       if(!auth)throw new Problem('请先在游戏中配对');
+      if(route==='materials'||route==='material-policy'){
+        if(route==='materials')return await invoke('materials',{});
+        const {mod,block,revision,enabled}=body;
+        if(typeof revision!=='string'||typeof enabled!=='boolean'||!!mod===!!block||typeof (mod||block)!=='string')
+          throw new Problem('请选择模组或方块');
+        const saved=await invoke('materials',{revision,enabled,...(mod?{mod}:{block})});
+        return {revision:saved.revision};
+      }
       if(['lock','renew','unlock'].includes(route)){
         if(!active)throw new Problem('请先保存实时选区，再从选区库打开快照');
         if(route==='lock'&&(!revision||revision!==body.revision||!active.version))throw new Problem('请先核对当前快照');

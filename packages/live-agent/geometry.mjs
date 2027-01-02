@@ -1,5 +1,13 @@
 // Declarative, bounded geometry only. Model output never runs as code or game commands.
 import {woods,colors,masonry,detailState,decorationIds,camoMaterials} from './block-states.mjs';
+import {AsyncLocalStorage} from 'node:async_hooks';
+const extraMaterials=new AsyncLocalStorage();
+export function withMaterials(policy,generate){
+  const available=new Set((policy?.supported||[]).filter(id=>
+    !id.startsWith('another_furniture:')&&!id.startsWith('framedblocks:')&&
+    !policy.disabledMods.includes(id.split(':')[0])&&!policy.disabledBlocks.includes(id)));
+  return extraMaterials.run(available,generate);
+}
 const base = 'air stone grass_block dirt coarse_dirt cobblestone mossy_cobblestone smooth_stone ' +
   'stone_bricks mossy_stone_bricks cracked_stone_bricks chiseled_stone_bricks bricks ' +
   'deepslate cobbled_deepslate polished_deepslate deepslate_bricks deepslate_tiles ' +
@@ -33,9 +41,13 @@ function fail(path, reason) {
 
 function material(value,path,sx,sz) {
   if (typeof value !== 'string' || value.length > 128) fail(path, '需要短材料名');
+  if(!value.startsWith('minecraft:')&&extraMaterials.getStore()?.has(value))return value;
   const state = value.replace(/^minecraft:/, '');
   if(materials.has(state))return state === 'air' ? null : 'minecraft:' + state;
-  return detailState(value,sx,sz)??fail(path,'不支持材料 '+value+'，请用允许的方块和属性');
+  const detail=detailState(value,sx,sz);
+  if(detail)return detail;
+  if(!state.includes(':')&&!state.endsWith('_leaves')&&extraMaterials.getStore()?.has('minecraft:'+state))return 'minecraft:'+state;
+  return fail(path,'不支持材料 '+value+'，请用允许的方块和属性');
 }
 
 // Rasterize each diagonal as a face-connected staircase, including in 3D.

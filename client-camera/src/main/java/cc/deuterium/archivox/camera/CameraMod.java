@@ -33,6 +33,7 @@ public final class CameraMod {
     private boolean connecting;
     private JsonObject request;
     private int frames;
+    private ClientCatalog catalog;
 
     public CameraMod() {
         if (!"1".equals(System.getenv("ARCHIVOX_CAMERA"))) return;
@@ -54,6 +55,7 @@ public final class CameraMod {
         long fresh = data.get("id").getAsLong();
         if (fresh<=0 || fresh==id) return;
         id = fresh;
+        catalog = null;
         request = data;
         started = now;
         settled = 0;
@@ -100,6 +102,14 @@ public final class CameraMod {
             }
             if (action.equals("connect")) {
                 if (mc.level.hasChunkAt(mc.player.blockPosition())) reply(null);
+                return;
+            }
+            if (action.equals("catalog")) {
+                if (catalog == null) catalog = new ClientCatalog(mc);
+                if (catalog.advance(dir)) {
+                    catalog = null;
+                    reply(null);
+                }
                 return;
             }
             // Fixed fixtures only, enabled solely in the isolated local camera profile.

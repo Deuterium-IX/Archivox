@@ -248,7 +248,14 @@ public final class ArchivoxBridge {
                     yield edit.advance();
                 }
                 case "/poll" -> wishes.poll(server);
-                case "/palette" -> Map.of("installed", Edit.installedDecorations(), "details", ModDetails.installed());
+                case "/palette" -> {
+                    if (request.has("player")) {
+                        var world = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+                        yield MaterialPolicy.read(world,java.util.UUID.fromString(request.get("player").getAsString())).describe();
+                    }
+                    yield Map.of("installed", Edit.installedDecorations(), "details", ModDetails.installed(),
+                            "supported", Edit.supportedMaterials());
+                }
                 case "/reply" -> wishes.reply(server, request);
                 case "/player", "/selection" -> Players.inspect(server, request, path.equals("/selection"));
                 case "/scan", "/surface" -> {

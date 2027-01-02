@@ -8,7 +8,7 @@
 </head><body>
 <header>
   <strong><svg width="29" height="32" viewBox="0 0 30 32" aria-hidden="true"><path fill="#7ebfaa" d="M15 0 29 7 15 14 1 7Z"/><path fill="#207362" d="M1 10 14 17V32L1 25Z"/><path fill="#12473e" d="M16 17 29 10V25L16 32Z"/></svg>Archivox</strong>
-  <nav hidden><button id="viewTab" class="on">三维选区</button><button id="libraryTab">选区库</button></nav>
+  <nav hidden><button id="viewTab" class="on">三维选区</button><button id="libraryTab">选区库</button><button id="blocksTab">方块与模组</button></nav>
   <button id="account" hidden><span id="player"></span>换号</button>
 </header>
 <main id="welcome">
@@ -78,6 +78,43 @@
   <section class="catalog">
     <aside><h2>共享目录</h2><div id="tree"></div></aside>
     <section class="list"><h2 id="folder"></h2><div class="record headings"><div class="entry"><span>名称</span><span>作者</span><span>更新时间</span><span>尺寸</span></div><span>管理</span></div><div id="items"></div></section>
+  </section>
+</main>
+<main id="blocks" hidden>
+  <div class="source">
+    <div><h1>方块与模组</h1><div id="paletteStats"></div></div>
+    <span id="cacheStatus" role="status"></span>
+  </div>
+  <form id="clientForm">
+    <label for="clientPath">客户端目录</label>
+    <input id="clientPath" name="path" autocomplete="off" spellcheck="false" placeholder="填写 Minecraft 客户端目录">
+    <button type="button" id="detectClient">自动识别</button>
+    <button id="scanClient">重新扫描</button>
+  </form>
+  <p class="error" id="paletteError" role="alert"></p>
+  <section id="palette" hidden>
+    <aside>
+      <h2>模组<span id="modTotal"></span></h2>
+      <input id="modSearch" type="search" aria-label="搜索模组" placeholder="搜索模组">
+      <div id="modList"></div>
+    </aside>
+    <section id="inventory">
+      <div class="blockTools">
+        <input id="blockSearch" type="search" aria-label="搜索方块" placeholder="搜索方块名称或 ID" spellcheck="false">
+        <select id="blockFilter" aria-label="按 Agent 可用状态筛选">
+          <option value="all">全部状态</option><option value="enabled">Agent 可用</option><option value="disabled">不可用</option><option value="unsupported">仅浏览</option>
+        </select>
+      </div>
+      <div id="blockCategories" role="group" aria-label="方块分类"></div>
+      <div class="blockLine"><b id="blockCount" role="status"></b><span>点击方块单独开关，模组开关独立生效</span></div>
+      <div id="blockDetails"></div>
+      <div id="blockGrid"></div>
+      <div class="blockLine">
+        <button id="previousBlocks">上一页</button>
+        <span id="blockPage"></span>
+        <button id="nextBlocks">下一页</button>
+      </div>
+    </section>
   </section>
 </main>
 <dialog id="saveDialog">

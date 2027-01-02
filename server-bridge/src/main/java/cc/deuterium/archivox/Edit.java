@@ -71,6 +71,57 @@ final class Edit {
                 }).orElse(false)).sorted().toList();
     }
 
+    // Admit base-class cubes and specific stateless decorative families only.
+    // Registration, item, collision, fluid and tick checks remain authoritative.
+    private static final class Registered {
+        static final Set<String> cubes = simpleCubes();
+        static final List<String> supported = supported();
+        private static Set<String> simpleCubes() {
+            var ids = new HashSet<String>();
+            for (var block : BuiltInRegistries.BLOCK) {
+                var id = BuiltInRegistries.BLOCK.getKey(block);
+                String name = id.getPath();
+                String type = block.getClass().getName();
+                boolean paving = id.getNamespace().equals("mcwpaths") && name.endsWith("_paving")
+                        && type.equals("com.mcwpaths.kikoz.objects.PathBlock");
+                boolean permitted = switch (id.getNamespace()) {
+                    case "minecraft" -> block.getClass() == Block.class && name.matches(
+                        "(polished_)?(granite|diorite|andesite|blackstone|tuff)|bamboo_(planks|mosaic)|"
+                        + "(chiseled|cut)_(red_)?sandstone|prismarine(_bricks)?|dark_prismarine|"
+                        + "end_stone(_bricks)?|purpur_block|nether_bricks|red_nether_bricks|mud_bricks|"
+                        + "packed_mud|calcite|dripstone_block|tuff_bricks|basalt|smooth_basalt");
+                    case "cluttered" -> block.getClass() == Block.class || type.equals("net.redchujelly.cluttered.block.custom.CustomWoodBlock")
+                        || type.equals("net.redchujelly.cluttered.block.custom.CustomGlassBlock");
+                    case "yuushya" -> block.getClass() == Block.class || type.equals("com.yuushya.block.YuushyaBlockFactory$BlockWithClassTypeNormal")
+                        && name.matches("asphalt(_pbr)?|.*(framed_planks|framed_raw_wood_[ab]|bricks|marble|tile|tiles|paving|planks)(_[0-9]+)?");
+                    default -> block.getClass() == Block.class || paving;
+                };
+                if (!permitted) continue;
+                var state = block.defaultBlockState();
+                var world = net.minecraft.world.level.EmptyBlockGetter.INSTANCE;
+                if (state.getProperties().isEmpty() && !state.hasBlockEntity() && !state.isRandomlyTicking()
+                        && !state.isAir() && !state.isSignalSource() && !state.canBeReplaced()
+                        && state.getFluidState().isEmpty() && state.getDestroySpeed(world, BlockPos.ZERO) >= 0
+                        && (paving || state.isCollisionShapeFullBlock(world, BlockPos.ZERO))
+                        && block.asItem() instanceof net.minecraft.world.item.BlockItem item && item.getBlock() == block) {
+                    ids.add(id.toString());
+                }
+            }
+            return Set.copyOf(ids);
+        }
+        private static List<String> supported() {
+            var all = new HashSet<>(cubes);
+            all.addAll(installedDecorations());
+            all.addAll(ModDetails.installed());
+            for (var key : BuiltInRegistries.BLOCK.keySet()) {
+                if (ALLOWED.matcher(key.toString()).matches() && !key.getPath().equals("air")) all.add(key.toString());
+            }
+            return all.stream().sorted().toList();
+        }
+    }
+
+    static List<String> supportedMaterials() { return Registered.supported; }
+    private final MaterialPolicy policy;
     private final UUID id;
     private final Region region;
     private final ProtectedBoxes protectedBoxes;
@@ -115,6 +166,8 @@ final class Edit {
         owner = request.has("wishOwner") ? request.get("wishOwner").getAsString() : "console";
         batch = request.has("blocksPerTick") ? request.get("blocksPerTick").getAsBigDecimal().intValueExact() : BATCH;
         if (batch < 64 || batch > BATCH) throw new IllegalArgumentException("blocksPerTick must be 64..256");
+        UUID policyOwner = actor != null ? actor : owner.equals("console") ? null : UUID.fromString(owner);
+        policy = undo || policyOwner == null ? null : MaterialPolicy.read(server.getWorldPath(LevelResource.ROOT), policyOwner);
         id = undo || request.has("id") ? UUID.fromString(request.get("id").getAsString()) : UUID.randomUUID();
         Path directory = server.getWorldPath(LevelResource.ROOT).resolve("archivox-history");
         Files.createDirectories(directory);
@@ -262,6 +315,7 @@ final class Edit {
         protectedBoxes.check(pos);
         if (!seen.add(pos)) throw new IllegalArgumentException("Duplicate position: " + pos.toShortString());
         String expected = row.get(3).getAsString(), target = row.get(4).getAsString();
+        if (policy != null) policy.check(target);
         if (expected.startsWith("framedblocks:")) throw new IllegalArgumentException("Existing frames are protected");
         BlockState before = palette.computeIfAbsent(undo ? target : expected, this::parse);
         BlockState after = palette.computeIfAbsent(undo ? expected : target, this::parse);
@@ -305,7 +359,7 @@ final class Edit {
         if (name.length() > 128) throw new IllegalArgumentException("State too long");
         boolean furniture = ModDetails.furniture(name);
         boolean frame = name.startsWith("framedblocks:");
-        boolean decoration = DECORATION.contains(name);
+        boolean decoration = DECORATION.contains(name) || Registered.cubes.contains(name);
         if (!decoration && !furniture && !frame && !ALLOWED.matcher(name.split("\\[", 2)[0]).matches()) {
             throw new IllegalArgumentException("Protected or unsupported material: " + name);
         }

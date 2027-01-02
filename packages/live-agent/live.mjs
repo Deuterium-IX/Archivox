@@ -1,3 +1,5 @@
+import {policyGuard,designMaterials} from './materials.mjs';
+import {withMaterials} from './geometry.mjs';
 import {decorationIds} from './block-states.mjs';
 import {sameSite} from './trials.mjs';
 import {SimWorld} from './simulator.mjs';
@@ -30,13 +32,13 @@ export async function request(route, data, env = process.env, playerHeaders = {}
   return result;
 }
 
-async function loadBlueprint(dir, name) {
+async function loadBlueprint(dir, name, extra=[]) {
   if (basename(name) !== name || !/^[^\\/:]+\.schem$/i.test(name)) throw Error('Expected a .schem filename');
   const file = join(dir, name);
   if ((await stat(file)).size > 16777216) throw Error('Schematic exceeds 16 MiB');
   const { decodeSchematic } = await import('../schematic/src/sponge.ts');
   const doc = await decodeSchematic(await readFile(file));
-  if (doc.blocks.some(b => b.entity || (!b.state.startsWith('minecraft:')&&!decorationIds.includes(b.state))) ||
+  if (doc.blocks.some(b => b.entity || (!b.state.startsWith('minecraft:')&&!decorationIds.includes(b.state)&&!extra.includes(b.state))) ||
       doc.original?.Entities?.length || doc.warnings.some(w=>!w.startsWith('Preserved block data from custom namespaces: ')))
     throw Error('Use a static schematic without entities or import warnings');
   return { blocks: doc.blocks.map(({x,y,z,state}) => [x,y,z,state]) };
@@ -100,12 +102,22 @@ export function createAgent(call=request, dir=resolve(process.env.ARCHIVOX_HOME 
       const data = args.detail === 'blocks' ? scan.blocks : columns;
       return {...summary, total:data.length, offset, [args.detail]:data.slice(offset,offset+512)};
     }
+    let policy=competition?.policy;
+    if(call===selectionRequest){
+      const {config}=await import('./map-config.mjs');
+      const {personal}=await import('./personal-map.mjs');
+      const feed=await personal(await config());
+      policy=await feed.operation('materials');
+      const guide=await designMaterials(policy,args.wish||'');
+      policy={...policy,supported:guide.available};
+    }
     if ([args.schematic,args.blocks,args.bridge,args.district,args.brush].filter(Boolean).length>1) throw Error('Choose one blueprint source');
-    const blueprint = args.schematic ? await loadBlueprint(join(dir,'inbox'),args.schematic)
+    const blueprint = args.schematic ? await loadBlueprint(join(dir,'inbox'),args.schematic,policy?.supported)
       : args.blocks ? {blocks:args.blocks} : undefined;
     if(competition&&!sameSite(scan,competition))throw Error("试建期间选区变化，请重新许愿");
-    const {summary,svg,changes} = competition?.best ?? (args.bridge ? planBridge(scan,args.bridge) :
-      args.district ? planDistrict(scan,args.district) : args.brush ? planBrush(scan,args.brush) : plan(scan,args.wish,blueprint));
+    const {summary,svg,changes} = withMaterials(policy,()=>competition?.best ?? (args.bridge ? planBridge(scan,args.bridge) :
+      args.district ? planDistrict(scan,args.district) : args.brush ? planBrush(scan,args.brush) : plan(scan,args.wish,blueprint)));
+    if(policy)policyGuard(policy)(changes);
     const id = randomUUID();
     const preview = join(dir,id+'.svg');
     await mkdir(join(dir,'inbox'),{recursive:true});

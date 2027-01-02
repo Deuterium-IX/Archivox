@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createAgent,request } from './live.mjs';
 import { codexDesign } from './architect.mjs';
+import {designMaterials} from './materials.mjs';
 import { compete } from './trials.mjs';
 import { report } from './report.mjs';
 import { isometric } from './isometric.mjs';
@@ -47,8 +48,21 @@ export function createWorker({call=request,generate,review=codexDesign,capture,d
       state.preview=null;
       const scan={...box,...await call('scan',box)};
       const terrain=task.terrain===true;
+      let policy,guide;
+      if(call===request&&player!=='console'){
+        policy=await call('palette',{player});
+        try{
+          const {available,...context}=await designMaterials(policy,wish);
+          policy={...policy,supported:available};
+          guide=context;
+        }catch{
+          guide={disabledMods:policy.disabledMods,disabledBlocks:policy.disabledBlocks,notice:'客户端目录不可用，仅使用服务器允许的基础材料'};
+          policy={...policy,supported:policy.supported.filter(id=>id.startsWith('minecraft:'))};
+        }
+      }
       const models=await researchModels(wish,dir,generate,review);
-      const competition=await compete(scan,wish,{call,terrain,previous,...models,capture,progress:message=>reply(message,{done:false})});
+      const competition=await compete(scan,wish,{call,terrain,policy,guide,previous,...models,capture,progress:message=>reply(message,{done:false})});
+      competition.policy=policy;
       const {best,attempt,engine}=competition;
       const {design,score}=best;
       if(models.research)design.research=models.research;

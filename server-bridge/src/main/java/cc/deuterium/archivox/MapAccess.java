@@ -18,8 +18,10 @@ import java.util.Set;
 import java.util.UUID;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -27,6 +29,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.bus.api.EventPriority;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
@@ -35,7 +38,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 /** Player-scoped, read-only access. No command or HTTP route here authorizes an edit. */
 final class MapAccess {
     static final Set<String> ROUTES = Set.of("/map/pair", "/map/live", "/map/scan", "/map/list", "/map/save",
-            "/map/edit", "/map/delete", "/map/refresh", "/map/lock", "/map/renew", "/map/unlock");
+            "/map/edit", "/map/delete", "/map/refresh", "/map/lock", "/map/renew", "/map/unlock", "/map/materials");
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final long TTL = Duration.ofDays(7).toMillis();
     private record Code(String text, long issued) {}
@@ -245,6 +248,32 @@ final class MapAccess {
             var actor = new SharedSelections.Actor(uuid,
                     player != null && server.getPlayerList().isOp(player.getGameProfile()));
             Path world = server.getWorldPath(LevelResource.ROOT);
+            if (path.equals("/map/materials")) {
+                if (!body.isEmpty()) {
+                    boolean mod = body.has("mod");
+                    String key = mod ? "mod" : "block";
+                    fields(body, "revision", key, "enabled");
+                    String id = string(body, key);
+                    string(body, "revision");
+                    if (!body.has("enabled") || !body.get("enabled").isJsonPrimitive()
+                            || !body.getAsJsonPrimitive("enabled").isBoolean()) {
+                        throw new IllegalArgumentException("Expected enabled boolean");
+                    }
+                    if (mod) {
+                        if (!ModList.get().isLoaded(id) && BuiltInRegistries.BLOCK.keySet().stream()
+                                .noneMatch(k -> k.getNamespace().equals(id))) {
+                            throw new IllegalArgumentException("Unknown material namespace");
+                        }
+                    } else {
+                        var block = ResourceLocation.tryParse(id);
+                        if (block == null || !block.toString().equals(id) || !BuiltInRegistries.BLOCK.containsKey(block)) {
+                            throw new IllegalArgumentException("Unknown material block");
+                        }
+                    }
+                }
+                var supported = Edit.supportedMaterials();
+                return (Storage) () -> MaterialPolicy.update(world, uuid, body).describe(supported);
+            }
             if (path.equals("/map/renew") || path.equals("/map/unlock")) {
                 fields(body, "leaseId");
                 return RegionLocks.manage(uuid, string(body, "leaseId"), path.equals("/map/renew"));

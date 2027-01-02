@@ -16,7 +16,7 @@ function notify(message){
   notice=setTimeout(()=>$('toast').hidden=true,4800);
 }
 async function api(url,data){
-  const options={cache:'no-store',signal:AbortSignal.timeout(url==='/undo'||url==='/redo'?150000:data?95000:30000)};
+  const options={cache:'no-store',signal:AbortSignal.timeout(url==='/materials'?240000:url==='/undo'||url==='/redo'?150000:data?95000:30000)};
   if(data)Object.assign(options,{method:'POST',headers:{'content-type':'application/json','x-archivox':'map'},body:JSON.stringify(data)});
   const response=await fetch(url,options);
   const result=await response.json();
@@ -28,9 +28,11 @@ function show(next){
   $('welcome').hidden=page!=='pair';
   $('workspace').hidden=page!=='view';
   $('library').hidden=page!=='library';
+  $('blocks').hidden=page!=='blocks';
   nav.hidden=$('account').hidden=page==='pair';
   $('viewTab').classList.toggle('on',page==='view');
   $('libraryTab').classList.toggle('on',page==='library');
+  $('blocksTab').classList.toggle('on',page==='blocks');
   $('cancelPair').hidden=!source?.paired;
 }
 function visible(loaded){
@@ -648,5 +650,219 @@ $('confirmChange').onclick=async()=>{
     working=restoring=false;
     permissions();
   }
+};
+const pageSize=42;
+let palette,mods,modCounts,matched=[],category='',selectedMod='',batch=0,searchTimer,paletteBusy=false;
+function paletteLoading(on){
+  paletteBusy=on;
+  $('clientPath').disabled=$('scanClient').disabled=$('detectClient').disabled=on;
+  $('palette').setAttribute('aria-busy',String(on));
+}
+function pathLabel(){
+  text('scanClient',$('clientPath').value.trim()===palette?.clientPath?'重新扫描':'保存并扫描');
+}
+$('clientPath').oninput=pathLabel;
+$('clientForm').onsubmit=e=>{
+  e.preventDefault();
+  const clientPath=$('clientPath').value.trim();
+  loadMaterials(clientPath===palette?.clientPath?{rescan:true}:{clientPath});
+};
+$('detectClient').onclick=()=>loadMaterials({clientPath:''});
+async function loadMaterials(args){
+  if(paletteBusy)return;
+  paletteLoading(true);
+  text('paletteError','');
+  text('cacheStatus','正在检查客户端与缓存…');
+  $('palette').hidden=true;
+  try{
+    const data=await api('/materials',args);
+    const {stats,blocks,clientPath}=data;
+    palette=data;
+    $('clientPath').value=$('clientPath').title=clientPath||'';
+    pathLabel();
+    text('cacheStatus',(stats.runtime?'运行时数据':'本地资源')+' · 扫描 '+count(stats.scanned)+' · 复用缓存 '+count(stats.reused)+' · 共 '+count(stats.total));
+    mods=new Map(data.mods.map(mod=>[mod.id,mod]));
+    modCounts=new Map();
+    for(const b of blocks){
+      modCounts.set(b.mod,(modCounts.get(b.mod)||0)+1);
+      b.search=[b.name,b.id,mods.get(b.mod)?.name,b.usage].join(' ').toLowerCase();
+      b.groups=b.tabs?.length?b.tabs:[b.category||'其他'];
+    }
+    text('modTotal',count(mods.size));
+    if(!mods.has(selectedMod))selectedMod='';
+    $('palette').hidden=false;
+    paletteStats();
+    drawMods();
+    drawCategories();
+    filterBlocks();
+  }catch(e){
+    text('paletteError',e.message);
+    text('cacheStatus','读取失败，请核对目录后重试');
+    text('paletteStats','');
+  }finally{paletteLoading(false)}
+}
+function paletteStats(){
+  const enabled=palette.blocks.reduce((n,b)=>n+Number(usable(b)),0);
+  text('paletteStats',count(palette.blocks.length)+' 个方块 · Agent 可用 '+count(enabled)+' 个');
+}
+function usable(b){return !!(b.supported&&b.allowed&&mods.get(b.mod)?.enabled)}
+async function togglePolicy(kind,item,button){
+  if(paletteBusy)return;
+  const field=kind==='mod'?'enabled':'allowed',enabled=!item[field];
+  paletteLoading(true);
+  button.disabled=true;
+  text('paletteError','');
+  try{
+    const result=await api('/material-policy',{revision:palette.revision,[kind]:item.id,enabled});
+    palette.revision=result.revision;
+    item[field]=enabled;
+    paletteStats();
+    if(kind==='mod')button.setAttribute('aria-checked',String(enabled));
+    filterBlocks(true);
+    if(kind==='block')details(item);
+    notify((item.name||item.id)+(enabled?' 已启用':' 已停用'));
+  }catch(e){
+    text('paletteError',e.message);
+    notify(e.message);
+  }finally{
+    button.disabled=false;
+    paletteLoading(false);
+  }
+}
+function drawMods(){
+  if(!palette)return;
+  const search=$('modSearch').value.trim().toLowerCase();
+  const nodes=[];
+  function append(id,label,total,mod){
+    const line=el('div'),name=el('button');
+    line.className='modItem'+(selectedMod===id?' selected':'');
+    name.className='modName';
+    name.dataset.filterMod=id;
+    name.setAttribute('aria-pressed',String(selectedMod===id));
+    name.append(el('span',label),el('i',count(total)));
+    name.title=[label,id,mod?.version,mod?.description].filter(Boolean).join('\n');
+    name.onclick=()=>{
+      selectedMod=id;
+      category='';
+      drawMods();drawCategories();filterBlocks();
+    };
+    line.append(name);
+    if(mod){
+      const toggle=el('button');
+      toggle.className='modToggle';toggle.dataset.mod=id;
+      toggle.setAttribute('role','switch');
+      toggle.setAttribute('aria-label','允许 Agent 使用 '+label);
+      toggle.setAttribute('aria-checked',String(mod.enabled));
+      toggle.onclick=()=>togglePolicy('mod',mod,toggle);
+      line.append(toggle);
+    }
+    nodes.push(line);
+  }
+  append('','全部模组',palette.blocks.length);
+  for(const mod of mods.values()){
+    if(![mod.id,mod.name].join(' ').toLowerCase().includes(search))continue;
+    append(mod.id,mod.name||mod.id,modCounts.get(mod.id)||0,mod);
+  }
+  if(nodes.length===1)nodes.push(el('p','未找到匹配的模组'));
+  $('modList').replaceChildren(...nodes);
+}
+function blockIcon(url){
+  const placeholder=()=>{
+    const node=el('i');node.className='blockIcon placeholder';node.setAttribute('aria-hidden','true');return node;
+  };
+  if(!url||new URL(url,location.href).origin!==location.origin)return placeholder();
+  const img=el('img');
+  img.className='blockIcon';img.alt='';img.loading='lazy';img.decoding='async';
+  img.onerror=()=>img.replaceWith(placeholder());
+  img.src=url;
+  return img;
+}
+function drawCategories(){
+  const groups=new Map();
+  for(const b of palette.blocks){
+    if(selectedMod&&b.mod!==selectedMod)continue;
+    for(const name of b.groups)if(!groups.get(name))groups.set(name,b.icon);
+  }
+  if(!groups.has(category))category='';
+  const root=$('blockCategories');
+  const select=value=>{category=value;drawCategories();filterBlocks()};
+  const entries=[['',null],...groups];
+  root.replaceChildren(...entries.slice(0,10).map(([name,icon])=>{
+    const button=el('button');
+    if(name)button.append(blockIcon(icon));
+    button.append(el('span',name||'全部'));
+    button.dataset.category=name;
+    button.setAttribute('aria-pressed',String(category===name));
+    button.onclick=()=>select(name);
+    return button;
+  }));
+  if(entries.length>10){
+    const rest=el('select');
+    rest.setAttribute('aria-label','更多方块分类');
+    rest.add(new Option('更多分类',''));
+    for(const [name] of entries.slice(10))rest.add(new Option(name,name,false,category===name));
+    rest.onchange=()=>select(rest.value);
+    root.append(rest);
+  }
+}
+function details(b){
+  const name=b.name||b.id;
+  const state=!b.supported?(b.reason||'暂不支持施工'):!mods.get(b.mod)?.enabled?'该模组已停用':!b.allowed?'该方块已停用':'Agent 可用';
+  $('blockDetails').replaceChildren(el('b',name),el('span',b.id),el('div',[mods.get(b.mod)?.name||b.mod,b.usage,state,!b.icon?'暂无图标':null].filter(Boolean).join(' · ')));
+}
+function filterBlocks(keep=false){
+  if(!palette)return;
+  const words=$('blockSearch').value.trim().toLowerCase().split(/\s+/),status=$('blockFilter').value;
+  matched=palette.blocks.filter(b=>(!selectedMod||b.mod===selectedMod)&&(!category||b.groups.includes(category))&&
+    words.every(word=>b.search.includes(word))&&(status==='all'||(status==='unsupported'?!b.supported:usable(b)===(status==='enabled'))));
+  batch=keep?Math.min(batch,Math.max(0,Math.ceil(matched.length/pageSize)-1)):0;
+  text('blockCount',(mods.get(selectedMod)?.name||selectedMod||'全部模组')+' · '+count(matched.length)+' 个方块');
+  drawBatch(keep);
+}
+function drawBatch(keep=false){
+  const start=batch*pageSize,grid=$('blockGrid');
+  const tiles=matched.slice(start,start+pageSize).map(b=>{
+    const node=el('button'),state=el('span',!b.supported?'仅浏览':!b.allowed?'已停用':!usable(b)?'模组停用':'Agent 可用');
+    node.className=usable(b)?'blockTile usable':'blockTile';
+    node.dataset.block=b.id;
+    node.setAttribute('role','switch');
+    node.setAttribute('aria-checked',String(b.supported&&b.allowed));
+    node.setAttribute('aria-disabled',String(!b.supported));
+    node.title=[b.name,b.id,b.usage,b.reason].filter(Boolean).join('\n');
+    node.onmouseenter=node.onfocus=()=>details(b);
+    node.onclick=()=>{details(b);if(b.supported)togglePolicy('block',b,node)};
+    state.className='tileStatus';
+    node.append(blockIcon(b.icon),el('span',b.name||b.id),state);
+    return node;
+  });
+  grid.replaceChildren(...(tiles.length?tiles:[el('p','没有匹配的方块，试试其他分类或搜索词。')]));
+  if(!keep)grid.scrollTop=0;
+  if(tiles.length)details(matched[start]);else text('blockDetails','');
+  $('previousBlocks').disabled=!batch;
+  $('nextBlocks').disabled=start+pageSize>=matched.length;
+  text('blockPage',matched.length?count(batch+1)+' / '+count(Math.ceil(matched.length/pageSize)):'0 / 0');
+}
+$('previousBlocks').onclick=()=>{batch--;drawBatch()};
+$('nextBlocks').onclick=()=>{batch++;drawBatch()};
+$('modSearch').oninput=drawMods;
+$('blockSearch').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(filterBlocks,120)};
+$('blockFilter').onchange=()=>filterBlocks();
+$('blocksTab').onclick=()=>{
+  if(working)return;
+  stop();
+  show('blocks');
+  loadMaterials({});
+  const ticket=generation;
+  async function poll(){
+    try{
+      const status=await api('/sync');
+      if(ticket!==generation)return;
+      setSource(status);
+      if(!status.paired){show('pair');return}
+      text('player',status.player);
+    }catch(e){notify(e.message)}
+    if(ticket===generation)timer=setTimeout(poll,5000);
+  }
+  timer=setTimeout(poll,5000);
 };
 sync();

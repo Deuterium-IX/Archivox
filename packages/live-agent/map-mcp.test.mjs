@@ -32,6 +32,7 @@ test('local Codex stdio tool can follow an explicit player on a configured bridg
       return res.end(JSON.stringify({...identity,token}));
     }
     if(req.headers.authorization!=='Bearer '+token)return res.writeHead(401).end('{}');
+    if(req.url==='/map/materials')return res.writeHead(404).end('{}');
     assert.deepEqual(body,{});
     res.end(JSON.stringify(req.url==='/map/scan'?{...box,blocks:[[1,61,2,'minecraft:stone']]}:{...identity,...box}));
   });
@@ -50,12 +51,12 @@ test('local Codex stdio tool can follow an explicit player on a configured bridg
   const [code]=await once(child,'close');assert.equal(code,0);
   assert(!out.includes(token));
   const [list,read,stale]=out.trim().split('\n').map(s=>JSON.parse(s).result);
-  assert.deepEqual(list.tools.map(t=>t.name),['read_selection','show_map']);
+  assert.deepEqual(list.tools.map(t=>t.name),['read_selection','search_materials','show_map']);
   const reply=JSON.parse(read.content[0].text);
   assert.equal(reply.player,'Builder2');
   assert(stale.isError);assert.match(stale.content[0].text,/已改变/);
   assert.equal(reply.count,1);assert.equal(JSON.parse(await readFile(reply.path)).blocks.length,1);
-  assert.deepEqual(calls,Array(2).fill(['/map/live','/map/scan','/map/live']).flat());
+  assert.deepEqual(calls,['/map/live','/map/scan','/map/live','/map/materials','/map/live','/map/scan','/map/live']);
 });
 test('private live map, shared static snapshot, return to live, player isolation',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'ax-private-'));

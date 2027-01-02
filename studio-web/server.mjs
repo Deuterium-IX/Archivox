@@ -45,14 +45,29 @@ async function handle(req,res){
   if(req.headers.host!==authority||req.headers.origin&&req.headers.origin!=='http://'+authority)return send(403,{error:'仅允许本机工作台访问'});
   const path=req.url.split('?')[0];
   if(mapOnly&&feed.operation){
+    if(req.method==='GET'&&/^\/material-icon\/[a-f0-9]{64}\.png$/.test(path)){
+      const {iconFile}=await import('../packages/live-agent/materials.mjs');
+      const image=await iconFile(path);
+      if(!image)return send(404,{});
+      const data=await readFile(image);
+      res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'private, max-age=86400, immutable'});
+      return res.end(data);
+    }
     if(path==='/library'&&req.method==='GET'){
       try{return send(200,await feed.operation('library'))}catch(e){return send(400,{error:e.message})}
     }
-    if(req.method==='POST'&&['/pair','/switch','/save','/edit','/refresh','/delete','/lock','/renew','/unlock','/history','/compare','/animation','/undo','/redo'].includes(path)){
+    if(req.method==='POST'&&['/pair','/switch','/save','/edit','/refresh','/delete','/lock','/renew','/unlock','/materials','/material-policy','/history','/compare','/animation','/undo','/redo'].includes(path)){
       if(req.headers.origin!=='http://'+authority||req.headers['x-archivox']!=='map'||req.headers['content-type']?.split(';')[0]!=='application/json')return send(403,{error:'请使用本机网页'});
       let body='';req.setEncoding('utf8');
       for await(const chunk of req){body+=chunk;if(body.length>4096)return send(413,{error:'输入过长'})}
-      try{return send(200,await feed.operation(path.slice(1),JSON.parse(body)))}
+      try{
+        const args=JSON.parse(body);
+        if(path==='/materials'){
+          const {materialPage}=await import('../packages/live-agent/materials.mjs');
+          return send(200,await materialPage(await feed.operation('materials',{}),args));
+        }
+        return send(200,await feed.operation(path.slice(1),args));
+      }
       catch(e){return send(400,{error:e instanceof SyntaxError?'请求格式错误':e.message})}
     }
   }
