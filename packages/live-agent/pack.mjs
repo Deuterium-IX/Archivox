@@ -1,37 +1,20 @@
 // Windows, an isolated local NeoForge 21.1.248 server, never the original client directory.
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { join,resolve } from 'node:path';
-import { createInterface } from 'node:readline';
-import { setTimeout as wait } from 'node:timers/promises';
+import {readFile} from 'node:fs/promises';
+import {createInterface} from 'node:readline';
+import {setTimeout as wait} from 'node:timers/promises';
 import assert from 'node:assert/strict';
-import { request } from './live.mjs';
-import { createWorker,serve } from './wishes.mjs';
+import {request} from './live.mjs';
+import {createWorker,serve} from './wishes.mjs';
+import {startFixture,plantBirches} from './fixture-server.mjs';
 
-const cwd=resolve(process.argv[2]||'../dx-server');
 const urban=process.argv.includes('--urban');
 const visual=process.argv.includes("--visual");
 const trials=visual||process.argv.includes("--trials");
 const smoke=trials||urban||process.argv.includes('--smoke');
-const props=await readFile(join(cwd,'server.properties'),'utf8');
-assert(/^server-ip=127\.0\.0\.1\r?$/m.test(props) && /^level-type=minecraft\\?:flat\r?$/m.test(props),'Requires loopback superflat test server');
-process.env.ARCHIVOX_TOKEN=randomBytes(32).toString('hex');
-process.env.ARCHIVOX_PORT='18769';
-const java=process.env.JAVA_HOME?join(process.env.JAVA_HOME,'bin/java.exe'):'java';
-const args=['-Xms2G','-Xmx8G','-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-Duser.language=en','-Djava.awt.headless=true'];
-if(smoke)args.push('-Djdk.net.hosts.file=local.hosts');
-args.push('@libraries/net/neoforged/neoforge/21.1.248/win_args.txt','nogui');
-if(smoke)args.push('--world',(trials?'ax-trials-':'ax-smoke-')+Date.now());
-const env=Object.fromEntries(['SystemRoot','Path','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','ARCHIVOX_PORT','ARCHIVOX_TOKEN'].map(k=>[k,process.env[k]]));
-const server=spawn(java,args,{cwd,env,stdio:['pipe','inherit','inherit']});
-const end=once(server,'exit');
-const stop=new AbortController();
-server.once('exit',()=>stop.abort());
-server.stdin.on('error',()=>{});
-function send(line){ server.stdin.write(line+'\n') }
-process.on('SIGINT',()=>{stop.abort();send('stop')});
+const {server,send,signal,ready,close}=await startFixture('pack',{
+  directory:process.argv.slice(2).find(arg=>!arg.startsWith('--')),
+  hosts:smoke,world:smoke?(trials?'ax-trials-':'ax-smoke-')+Date.now():undefined
+});
 const box={dimension:'minecraft:overworld',min:[0,-61,0],max:[31,-25,31]};
 async function check(){
   const before=await request('scan',box);
@@ -55,13 +38,7 @@ async function check(){
   if(trials){
     send('fill 0 -61 0 31 -58 31 minecraft:dirt');
     send('fill 0 -57 0 31 -57 31 minecraft:grass_block');
-    if(visual){
-      send('fill 0 -57 0 1 -57 31 minecraft:water');
-      for(const [x,z] of [[4,4],[27,5],[26,27]]){
-        send('fill '+x+' -56 '+z+' '+x+' -53 '+z+' minecraft:birch_log');
-        send('fill '+(x-2)+' -52 '+(z-2)+' '+(x+2)+' -50 '+(z+2)+' minecraft:birch_leaves[persistent=true]');
-      }
-    }
+    if(visual)plantBirches(send);
     await wait(1200);
     const full={...box,min:[0,-64,0]};
     const baseline=(await request('scan',full)).blocks;
@@ -135,16 +112,10 @@ async function check(){
 }
 
 try {
-  let ready=false;
-  for(let i=0;i<300&&!stop.signal.aborted;i++){
-    try {
-      await request('scan',{...box,max:box.min});
-      ready=true;
-      break;
-    }
-    catch(e) {if(e.message.includes('Chunk not loaded')){ready=true;break}await wait(1000)}
-  }
-  if(!ready)throw Error('Bridge failed to start within 300s');
+  await ready(async()=>{
+    try{await request('scan',{...box,max:box.min})}
+    catch(e){if(!e.message.includes('Chunk not loaded'))throw e}
+  },300);
   send('forceload add 0 0 31 31');
   if(smoke)send('gamerule randomTickSpeed 0');
   await wait(1800);
@@ -158,9 +129,6 @@ try {
     const input=createInterface({input:process.stdin});
     input.on('line',line=>send(line.replace(/^\//,'')));
     server.once('exit',()=>{input.close();process.stdin.unref?.()});
-    await serve({signal:stop.signal,onResult:r=>console.log('WISH_RESULT',JSON.stringify(r))});
+    await serve({signal,onResult:r=>console.log('WISH_RESULT',JSON.stringify(r))});
   }
-} finally {
-  if(!stop.signal.aborted)send('stop');
-  await end;
-}
+} finally {await close()}

@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {combine,designGuide,measureTexture,policyGuard} from './materials.mjs';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {Resvg} from '@resvg/resvg-js';
+import {decodeTexture} from '../mod-resources/src/png-tones.ts';
+import {queryCatalog,materialSheet,combine,designGuide,measureTexture,policyGuard} from './materials.mjs';
 import {compileDesign,withMaterials} from './geometry.mjs';
 
 import {detailState} from './block-states.mjs';
@@ -116,4 +121,45 @@ test('curved eaves suggest paired tiles and half slopes within the player policy
   const from=mod=>guide.palette.find(m=>m.mod===mod).samples;
   for(const id of tiles)assert.ok(from('yuushya').slice(0,2).some(b=>b.id===id&&b.properties.pos.includes('right')));
   for(const id of ramps)assert.ok(from('framedblocks').some(b=>b.id===id&&b.usage.includes('半坡')));
+});
+
+test('coverage, pagination and exact comparisons keep unavailable materials out of the default palette',async()=>{
+  const ids=Array.from({length:70},(_,i)=>'demo:b'+i);
+  const assets={scan:{mods:[],blocks:ids.map(id=>({id}))}};
+  const settings={...policy,supported:ids.slice(0,66),disabledBlocks:[ids[0]]};
+  const page=args=>queryCatalog(assets,settings,args);
+  const first=await page({mod:'demo',limit:50});
+  assert.deepEqual(first.coverage,{client:70,supported:66,enabled:65});
+  assert.equal(first.nextOffset,50);
+  const last=await page({offset:first.nextOffset,limit:50});
+  assert.equal(last.nextOffset,null);
+  assert.deepEqual([...first.blocks,...last.blocks].map(x=>x.id),ids.slice(1,66));
+  const desired=[ids[66],ids[0],ids[8]];
+  const all=await page({ids:desired,includeDisabled:true});
+  assert.deepEqual(all.blocks.map(x=>x.id),desired);
+  assert.match(all.blocks[0].reason,/服务器/);
+  assert.match(all.blocks[1].reason,/玩家/);
+  assert.equal(all.blocks[2].enabled,true);
+  assert.equal((await page({offset:500})).blocks.length,0);
+});
+test('the brief can prioritize unpatterned red walls over unrelated blocks',async()=>{
+  const supported=['minecraft:stone','minecraft:oak_planks','minecraft:white_concrete','minecraft:red_concrete'];
+  const guide=await designGuide({mods:[],blocks:supported.map(id=>({id}))},null,{...policy,supported},'整洁的红墙');
+  assert.equal(guide.palette[0].samples[0].id,'minecraft:red_concrete');
+});
+test('the tiled contact sheet has real pixels, explicitly mapped cells and no bare frames',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'archivox-swatch-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const path=join(dir,'tile.png');
+  const png=new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="8" height="16" fill="black"/><rect x="8" width="8" height="16" fill="white"/></svg>').render().asPng();
+  await writeFile(path,png);
+  const texture=measureTexture(png);
+  assert.equal(texture.lumaStdDev,127.5);
+  const blocks=[{mod:'framedblocks',texture,icon:'a'},{mod:'demo',texture,icon:'a'},{icon:'unknown'}];
+  const image=await materialSheet(blocks,new Map([['a',path]]));
+  const {pixels,width}=decodeTexture(image,()=>true);
+  assert.equal(width,200);
+  for(const x of [14,78,142])assert.equal(pixels[(24*width+x)*4],0);
+  assert.equal(pixels[(24*width+52)*4],255);
+  assert.deepEqual(blocks.map(b=>b.swatch),[undefined,{row:1,column:1},undefined]);
 });

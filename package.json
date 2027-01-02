@@ -10,10 +10,11 @@
   "scripts": {
     "live": "node packages/live-agent/mcp.mjs",
     "wishes": "node packages/live-agent/wishes.mjs",
-    "test:live": "node --test packages/live-agent/*.test.mjs",
+    "test:live": "node --test packages/live-agent/*.test.mjs studio-web/*.test.mjs",
     "voxel": "node apps/cli/voxel.mjs",
     "relay": "node apps/relay/server.mjs",
     "serve:web": "node packages/live-agent/map-mcp.mjs --open",
+    "serve:upstream": "node apps/web/server.mjs",
     "dev": "pnpm --filter @voxel/studio dev",
     "build": "pnpm --filter @voxel/studio build",
     "typecheck": "tsc --noEmit"

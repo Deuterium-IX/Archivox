@@ -1,269 +1,111 @@
-> [湖山堡 · 真实地形、Web 草模、分批施工与道路检查](ALPINE.md)
+# Archivox · Deuterium IX
 
-> [实时木斧施工、建筑研究、依景选址与还愿教堂](VOTIVE.md) · [统一工作台与操作流程](studio-web/README.md)
+在 Minecraft Java 专用服用木斧选择一片地形，在本机 Web 查看三维地图，在 Codex 里讨论设计。需要施工时，先保存选区并取得编辑锁，再由获授权的施工端提交方案。
 
-> [参考图设计、复杂状态、双塔教堂与 Blender 渲染](CATHEDRAL.md)
+**测试组合**　Minecraft Java 1.21.1 · NeoForge 21.1.248 · Java 21 · Windows x64
 
-> [Minecraft 真实客户端实拍与局部返修](CAMERA.md) · 独立拍摄服支持自动飞行、室内外昼夜画面与真实材质。
+**本地工作台**　[选区地图](http://127.0.0.1:18780/) · [配对、选区与历史](studio-web/README.md) · [施工 API](LIVE.md) · [上游 Archivox 2.1.1](UPSTREAM.md)
 
-> [视觉建筑评审与两轮自动返修](VISION.md) · /wish 默认发送模拟四视图给 Codex，沿用 0.4.0 桥接。
+## 先确定你要装什么
 
-> [0.4.0 多方案试建、自动返修与地形雕刻](TRIALS.md) · terrain 可授权挖填，auto 可授权自动施工。
-
-> [0.3.0 区域施工实测](TOWN.md) · 半透明预览、跨河桥梁、建筑群路网、结构笔刷与保护区。
-
-> **Deuterium-IX 分支** · [0.4.0 游戏内 /wish 自由设计与实测预览](WISH.md) · [在已有地图上使用 Archivox Live](LIVE.md) 支持 NeoForge 1.21.1 专用服选区扫描、Agent 规划、预览、施工与撤销。下方上游发行包未包含此扩展。
-
-<div align="center">
-
-# Archivox
-
-Deuterium IX 使用 [本地 Codex MCP](studio-web/README.md) 读取游戏内木斧选区，按需在用户本机启动预览。以下上游产品与发行包说明仅作开发参考，不代表本分支启用了上游界面或 Web Relay。
-
-**面向 AI Agent 的 Minecraft 工程级建筑与世界工作台**
-
-**简体中文** · [English](README.en.md)
-
-[![下载最新版本](https://img.shields.io/github/v/release/ariamather/Archivox?label=Release&color=2563eb)](https://github.com/ariamather/Archivox/releases/latest)
-[![开源协议](https://img.shields.io/badge/License-Apache_2.0-16a34a.svg)](LICENSE)
-[![目标版本](https://img.shields.io/badge/Minecraft-Java_1.20.1-f59e0b.svg)](#格式支持与兼容矩阵)
-[![GitHub Stars](https://img.shields.io/github/stars/ariamather/Archivox?style=flat)](https://github.com/ariamather/Archivox)
-
-连接 **Claude Code、Codex、Antigravity** 等主流 Coding Agent，通过本地 MCP、程序化几何原语、可编排工作流与多工程总装，把一句话变成**可审查、可返修、可直接走进去游玩的 Minecraft 建筑与整片世界**。
-
-[下载最新版本](https://github.com/ariamather/Archivox/releases/latest) · [快速开始](#快速开始) · [作品展示](#作品展示) · [核心能力](#核心能力) · [常见问题](#常见问题与社区)
-
-</div>
-
-[![《失落灵脉 · 紫雾古水道》：1024×1024 多单元总装世界实景](assets/hero-lost-veins.webp)](https://github.com/ariamather/Archivox/releases/download/v2.1.0/Archivox-Story-96s.mp4)
-
-<p align="center">
-  <sub><b>《失落灵脉 · 紫雾古水道》</b>——由 Archivox 多工程总装（<code>.voxelsite</code>）拼装并直接导出为 Minecraft Java 1.20.1 原版世界（<code>1024 × 1024</code>，约 1,520 万编辑格，10 个独立可编辑单元，零模组；实拍开启光影）。<a href="https://github.com/ariamather/Archivox/releases/download/v2.1.0/Archivox-Story-96s.mp4">观看 96 秒 1080p 发版片 ↗</a></sub>
-</p>
-
----
-
-## 快速开始
-
-### 1. 下载安装
-
-**2.1.1 更新**　导出可能丢失信息的蓝图时，桌面端会等待你的确认。连续提交的文件任务按顺序处理。此版本还修复了自动取景和画布串色问题，并在 Agent 切换历史版本时保护工作流锁定的外壳方块。
-
-前往 [GitHub Releases](https://github.com/ariamather/Archivox/releases/latest) 下载对应平台发行包（推荐优先使用**桌面客户端**，内置本地 MCP 中继与原生 SQLite 工程库）：
-
-| 平台 | 发行包 | 说明 |
+| 使用者 | 必装 | 用途 |
 | --- | --- | --- |
-| **macOS（Apple Silicon）** | `Archivox_2.1.1_aarch64.dmg` | 核验 `SHA256SUMS` 后挂载映像，拖入「应用程序」。 |
-| **Windows（x64 安装版）** | `Archivox_2.1.1_x64-setup.exe` | 标准安装向导，内置本地 MCP 中继。 |
-| **Windows（x64 便携版）** | `Archivox_2.1.1_x64-portable.zip` | 免安装解压即用。 |
-| **Web 版（自托管）** | `candidate-web.zip` | 静态部署或运行本机服务（默认 `http://127.0.0.1:4194/`）。 |
+| 每位进服玩家 | 与服务器匹配的整合包和 `archivox-animation-0.1.0.jar` | 放入**当前游戏实例**的 `mods/`。即使关闭动画，连接仍需此模块 |
+| 想用 Codex 的玩家 | 上述客户端、Codex、Node.js 24、pnpm 11.25.0、本仓库和 `archivox-map` MCP | 配对、选区、查材料、查看本地 Web。无需管理员令牌 |
+| 专用服管理员 | 对应 NeoForge 服务端和 `archivox-bridge-0.4.0.jar` | 放入**服务端** `mods/`。负责选区、权限、编辑锁、写入、历史和动画同步 |
+| 可信施工机 | 玩家侧的地图环境、可读取的客户端资源、`archivox-live` MCP、管理员授权 | 生成施工预览、校验、执行。可与管理员电脑共用 |
+| 开发或打包人员 | Git、PowerShell 7、JDK 21，以及安装好的客户端和服务端类库 | 从源码构建下方两个 JAR |
 
-<details>
-<summary>下载校验与系统安全提示（macOS 未公证 / Windows SmartScreen）</summary>
+普通木斧选区用桥接自带的 `/axmap wand`，无需 OP 或 WorldEdit。游戏实拍才需要[相机模块](client-camera/README.md)。Web 和 Codex 都在用户本机运行，游戏服务器无需安装 Node.js 或 Codex。
 
-- 安装前请对照同次 Release 的 `SHA256SUMS` 核验文件摘要；校验不符或系统提示「已损坏」请立即停止安装。
-- **macOS**：当前桌面包未经 Apple 公证，首次打开如提示「无法验证开发者」，请参阅 [Apple 官方安全打开指南](https://support.apple.com/en-us/102445)。
-- **Windows**：如 SmartScreen 提示未知发布者，确认 `SHA256SUMS` 一致后点击「仍要运行」。
+## 1. 管理员构建安装包
 
-</details>
+已有本分支配套安装包可跳至第 2 步。上游桌面版安装包不含本分支的两个模组。下面的命令均从仓库根目录执行，示例路径请换成本机路径。
 
-### 2. 一行命令接入你的 AI Agent
-
-> 📹 **[观看新版实机上手教程（1080p）](assets/archivox-tutorial-v2.mp4)**
-
-打开 Archivox 桌面端并打开任意工程，在右侧 **Agent → 本地 MCP** 确认「**本机 MCP 已就绪**」（默认 `http://127.0.0.1:4189/mcp`，无需静态鉴权头），然后按你使用的客户端执行或粘贴对应配置：
-
-```bash
-# Claude Code
-claude mcp add --transport http archivox http://127.0.0.1:4189/mcp
-
-# Codex CLI
-codex mcp add archivox --url http://127.0.0.1:4189/mcp
+```powershell
+git clone https://github.com/Deuterium-IX/Archivox.git
+Set-Location Archivox
+$env:JAVA_HOME = 'C:\Java\jdk-21'
+pwsh -NoProfile -File .\scripts\package-neoforge.ps1 -Server 'D:\MC\server' -Client 'D:\MC\.minecraft'
 ```
 
-<details>
-<summary><b>Google Antigravity 及其他 Streamable HTTP 客户端配置</b></summary>
+`-Server` 和 `-Client` 分别指包含 `libraries/net/neoforged/neoforge/21.1.248/` 的安装根目录。里面应分别存在 `neoforge-21.1.248-server.jar` 和 `neoforge-21.1.248-client.jar`。启动器可能将类库放在多个版本共用的根目录。
 
-**Google Antigravity**（在 MCP 配置文件的 `mcpServers` 中添加）：
+输出为 `dist/Archivox-Deuterium-1.21.1.zip`，含 `server/mods/`、`client/mods/` 和 `SHA256SUMS.txt`。脚本先编译，再跑动画测试，不会安装到游戏或修改世界。两端请使用同一次构建，升级时移走旧版本，避免重复加载。
 
-```json
-{
-  "mcpServers": {
-    "archivox": {
-      "serverUrl": "http://127.0.0.1:4189/mcp"
-    }
-  }
-}
+## 2. 专用服启动
+
+1. 备份世界，在副本上测试。把包内 `server/mods/` 下的桥接 JAR 放入专用服。每位玩家将 `client/mods/` 下的动画 JAR 放入自己的实例。
+2. 在服务端进程环境设置 `ARCHIVOX_TOKEN` 和 `ARCHIVOX_PORT`。令牌至少 16 个字符，建议使用 32 字节随机值。缺失时连配对接口也会关闭。以下示例为 PowerShell 7 的一次性本机测试，每次执行都会生成新令牌。
+
+```powershell
+Set-Location 'D:\MC\server'
+$env:ARCHIVOX_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:ARCHIVOX_PORT = '18765'
+.\run.bat nogui
 ```
 
-**其他支持 Streamable HTTP 的客户端**（Cursor / Windsurf / OpenCode 等）：
-- 传输类型选择 **Streamable HTTP**，地址填写面板中显示的 `/mcp` URL（桌面端默认 `http://127.0.0.1:4189/mcp`，本机 Web 服务默认 `http://127.0.0.1:4194/mcp`）。
-- 如从早期版本升级，请删除旧的静态 `Authorization` 请求头。
-- 重载配置后，先让 Agent 调用 `scene_state` 核对当前工程名称与尺寸；不需要外部访问时可随时在面板点击「**暂停本地 MCP**」。
+3. 正式部署从同一私有配置向服务端和可信施工进程注入相同的值。已经运行的 Codex 不会继承后来在另一个终端设置的变量。请勿把令牌发给玩家、写进聊天、提交到仓库或放入客户端整合包。
+4. 日志应有 `Archivox listening on 127.0.0.1:18765`。这是桥接 HTTP 端口。游戏仍使用原有 Minecraft 端口。局域网或公网玩家需要管理员提供 HTTPS 地图服务地址，仅代理 `/map/` 路由，保留管理接口在回环地址。多人服应使用可靠的玩家身份验证。
 
-</details>
+## 3. 玩家接入 Codex 和本地 Web
 
-### 3. 直接试试这几句委托
+从上述仓库克隆一份到使用 Codex 的电脑。在仓库根目录检查 `node --version` 为 24.x，`pnpm --version` 为 11.25.0。以下注册命令只需执行一次。
 
-| 场景 | 可直接发给 Agent 的示例指令 |
-| --- | --- |
-| **精准局部改动** | `只修改我选中的这面墙。先看正面视图，在墙中央预览一扇带石框的拱窗并报告改动格数，等我确认后再提交。` |
-| **工作流建完整建筑** | `用工作流在当前空地建造一座二层临水工坊：石砌基座、双坡木屋顶、内部有可通行楼梯通往二楼露台。先完成外壳并通过结构和动线体检，再进入室内。` |
-| **多工程总装规划** | `查看当前本机总装列表，新建一个名为 Harbor 的总装，把当前工程作为主建筑单元放进去并提交布局，然后聚焦到该单元继续精修。` |
-
----
-
-## 工作台实机一览
-
-![Archivox 桌面工作台实机截图：《回归 · 北城 · 天穹中枢》（400 × 240 × 160，417,239 个方块），右侧展示协作写入范围与本机 MCP 面板](assets/studio-workbench.jpg)
-
-<p align="center">
-  <sub>在 Archivox 桌面端直接预览与编辑 <code>400 × 240 × 160</code>（417,239 格）城市级建筑群；顶部一键切换「建筑 / 工作流画板 / 工程库 / 总装」，右侧控制选区写入守卫与本机 MCP（<code>http://127.0.0.1:4189/mcp</code>）。</sub>
-</p>
-
----
-
-## 作品展示
-
-### 1. 从单栋建筑到整片世界：《失落灵脉 · 紫雾古水道》（Lost Veins）
-
-> **规模**：`1024 × 1024`（4,096 区块） · **约 1,520 万编辑格** · **10 个独立可编辑 `.voxelproj` 单元** · **Java 1.20.1 原版零模组直出**
-
-全区域拆分为码头、水闸、断拱浮晶潭（95.9 万格）、根雨洞窟（124.5 万格）、天桥（38.8 万格）、源泉圣殿（137.9 万格）与四向连廊，在 Archivox 总装（`.voxelsite`）中统一排布、验证跨区步行路线，并流式导出为可直接游玩的 Java 1.20.1 存档。任意单元都可随时单独聚焦精修。
-
-| 古水道与林冠 | 晶穹庭院 | 根雨洞窟 | 月夜断拱 |
-| --- | --- | --- | --- |
-| ![古水道与林冠](assets/lost-veins-aqueduct.webp) | ![晶穹庭院](assets/lost-veins-court.webp) | ![根雨洞窟](assets/lost-veins-grotto.webp) | ![月夜断拱](assets/lost-veins-moon.webp) |
-
-[观看 96 秒 1080p 发版片](https://github.com/ariamather/Archivox/releases/download/v2.1.0/Archivox-Story-96s.mp4) · [下载总装工程（`LostVeins-v8-Studio.voxelsite`）](https://github.com/ariamather/Archivox/releases/download/v2.1.0/LostVeins-v8-Studio.voxelsite) · [下载可直接游玩的 Java 1.20.1 世界（`Brook-Play.zip`）](https://github.com/ariamather/Archivox/releases/download/v2.1.0/Brook-Play.zip)
-
-> **存档导入提示**：下载 `Brook-Play.zip` 后先解压外层压缩包，再解压其中的 `Stillmoon-Brook-Java-1.20.1.zip`，将直接包含 `level.dat` 的 `Stillmoon-Brook` 文件夹复制到 Java 1.20.1 实例的 `saves/` 目录（路径为 `saves/Stillmoon-Brook/level.dat`）；外层附带的可选光影补丁按包内 `README.md` 准备兼容光影环境即可。
-
-### 2. 不止静态奇观：真实运转的机械与物理装置
-
-借助准确的方块状态、朝向与程序化施工校验，Agent 同样可以搭建在游戏里真实运转的工业产线与物理机械系统：
-
-| 械特科技 01 号 · 单区块枯萎灌木重工 | 松灵 Piper · 纯物理抓取机械臂 | HALO 04 · 现代满级蒸汽发电厂 |
-| --- | --- | --- |
-| ![单区块枯萎灌木重工运转实拍动图](assets/create-deadbush.gif) | ![松灵 Piper 纯物理抓取搬运实拍动图](assets/create-piper-arm.gif) | ![HALO 04 满级蒸汽发电厂动力大厅运转实拍动图](assets/create-halo04.gif) |
-| `16 × 16 × 16` 单区块、2,374 格、277 台加工设备、`360,960 SU`，零创造块冷启动，实测产出 **3,000+ 棵枯萎灌木/小时**。 | 多关节构型与纯物理夹爪完成抓取、抬升、90° 回转搬运并精准释放至目标工位，全流程真实物理驱动。 | 4 座满级 LVL 18 锅炉 × 72 蒸汽引擎，单网 **`1,179,648 SU @ 64 RPM`**，兼顾现代厂房外观与真实运行动力大厅。 |
-
-> **说明**：以上三组 Create 6.0.10 / Aeronautics 动图截取自基于 Archivox 工具链的 **Minecraft 1.21.1 扩展实验**；当前公开发行的 Archivox 工作台默认面向 **Minecraft Java 1.20.1**，原生支持 Java 1.20.1 原版及 Create / Copycats+ 模组资源。
-
----
-
-## 为什么不只是让 AI 写 `/setblock`？
-
-| 维度 | 直接写原版命令 / `.mcfunction` | 使用 Archivox + Agent 工作台 |
-| --- | --- | --- |
-| **几何构造** | 手算坐标、逐格堆叠，拱廊与曲面易碎 | 内置 `scoped_v2` 程序化几何原语（拱门、悬链线、放样、屋顶场、可通行楼梯、表面布景） |
-| **质量与返修** | 一次性盲写，浮空、堵路、不对称难发现 | 自动结构/净空/动线体检 + 候选预览 + 按部件定向返修 + 原子撤销 |
-| **规模与多建筑** | 几千格即上下文过载，难做区域协同 | 百万级二进制分片候选与归属存储、16³ 分页渲染、千万级流式蓝图，以及多工程总装（`.voxelsite`） |
-| **模组与交付** | 局限于基础原版方块，与存档流程割裂 | 解析本地 Java 1.20.1 原版与模组 JAR（含 Create / Copycats+ 亚体素），一键导出可玩世界与主流蓝图 |
-
----
-
-## 核心能力
-
-### 1. 上下文友好的本地 MCP 与可控人机边界
-- **极简入口，按需发现**：`/mcp` 只暴露 **13 项顶层工具**，通过 `domain_describe` / `domain_call` 动态展开 **10 个能力域**（场景、工程、材料、结构、程序化施工、工作流、总装等），不浪费 Agent 上下文。
-- **零摩擦本机托管**：桌面端内置回环中继，重启或切换工程自动重挂载，支持一键「暂停 / 恢复本地 MCP」；托管公网 HTTPS 部署则自动切换为 Web OAuth。
-- **人审主权与幂等安全**：支持框选锁定写入边界；写操作携带固定 `opId` 与持久回执，网络抖动可安全核查不重放；工作流审批与可选的总装布局审批均在工作台可控，全部改动支持原子撤销。
-- **可选自带模型 API（BYOK）**：工作台内置兼容 Chat Completions 的模型接入（桌面密钥存于系统凭据库），适合快速选区换材或局部预览；大型建造优先推荐外部 Coding Agent 接入 MCP。
-
-### 2. 程序化施工内核、工作流 DAG 与文本 Skill
-- **百万级工程施工与返修**：隔离的 QuickJS 沙盒运行 `scoped_v2` 几何原语，配合候选改动（`VSCAND01`）与部件归属（`VSOWNR01`）双二进制分片存储，支持百万级方块的生成、叠加检查与多轮定向返修。
-- **显式工作流编排**：内置「整栋自由建」「外壳再室内」「导入建筑精装」「照片复刻」4 套模板，也可在画布自由增删连接节点、按部件拆解施工。
-- **可复用 Skill 体系**：在「技能库」导入或编写 `.md` / `.txt` 工艺规范并挂载到节点，按内容哈希冻结版本，让不同模型稳定复用同一套风格与施工准则。
-- **自动体检闭环**：内置门洞净空、楼梯净高、50 万格级悬浮检查与室内外动线可达性检查，配合三维视口与部件隔离快速核验后定向返修。
-
-### 3. 多工程总装（Site / `.voxelsite`）与流式新世界导出
-- **一等总装资产与全套 MCP 闭环**：工程库并列管理「本机工程」与「本机总装」，Agent 可通过 `site.list` / `site.create` / `site.open` / `site.propose` / `site.focus_unit` / `site.unfocus_unit` 全流程自主协同推进整片区域；`site.propose` 默认原子直写生效，亦可在总装面板按需开启「布局人工审批」。
-- **完整场地组织**：支持高度场地形、地块平整遮罩、统一站点风格（SiteStyle）、单元拆分/合并、远近景 LOD 视口与命名快照。
-- **带上下文的聚焦编辑**：聚焦进入任意建筑单元独立编辑与撤销，同时以只读方式保留周围 16 格真实地形与相邻建筑，确保道路、桥梁与立面自然衔接。
-- **一键直出可玩世界**：流式写出可直接放入 `saves/` 游玩的 **Minecraft Java 1.20.1 新世界**（桌面端写出目录，Web 端下载单根 `<安全工程名>.zip`）。
-
-### 4. 真实模组资源解析与千万级蓝图互操作
-- **本地 JAR 自动解析**：导入你的 Java 1.20.1 原版与受支持模组 JAR（如 Create、Copycats+），自动提取有效方块状态、朝向与亚体素模板（面板、台阶、八分块），Agent 先查再建。
-- **流式大体积交换**：流式编解码支持 Sponge `.schem` 单体最高 **1,600 万格**、Litematica `.litematic` 单区 **1,600 万格 / 多区合计 6,400 万格**。
-
----
-
-## 格式支持与兼容矩阵
-
-| 格式 | 方向 | 保留内容与典型用途 |
-| --- | --- | --- |
-| **`.voxelproj`（v6，兼容读 v5）** | 读 / 写 | Archivox 便携工程包；支持「完整历史与素材」或「仅当前历史位置」导出，也支持 Agent 通过 MCP 导出。 |
-| **`.voxelsite`** | 读 / 写 | 多工程总装包；保存地形高度场、多单元布局、站点风格与快照（按单元可选保留完整历史）。 |
-| **Minecraft Java 1.20.1 世界** | 导出 | 含 `level.dat` 与完整区块的可玩新世界，放入游戏 `saves/` 即可进入游览。 |
-| **WorldEdit `.schem`（Sponge v1/v2/v3）** | 读 / 写 | 流式支持单体最高 1,600 万格，保留方块状态与类型化方块实体。 |
-| **Litematica `.litematic`** | 读 / 写 | 流式支持单区 1,600 万 / 多区合计 6,400 万格蓝图。 |
-| **Java / Create `.nbt` & Structurize** | 读 / 写 | 兼容原版结构方块与 Create 蓝图桌，保留 Create / Copycats+ 伪装块实体数据。 |
-| **`.mcfunction` / Bedrock / genMC JSON** | 导出 / 交换 | 原版命令脚本、基岩版结构与跨工具轻量交换。 |
-
----
-
-## 从源码构建
-
-环境要求：**Node.js 24+**、**pnpm 11+**。
-
-```bash
-git clone https://github.com/ariamather/Archivox.git && cd Archivox
+```powershell
 pnpm install --frozen-lockfile
-pnpm build        # 构建 Studio 生产产物
-pnpm serve:web    # 启动 Deuterium IX 统一工作台（http://127.0.0.1:18780/）
+codex mcp add archivox-map -- (Get-Command node.exe).Source (Resolve-Path packages/live-agent/map-mcp.mjs).Path
+node packages/live-agent/map-config.mjs http://127.0.0.1:18765 auto
+pnpm serve:web
 ```
 
-常用开发命令：`pnpm dev`（开发服务器）、`pnpm typecheck`（类型检查）、`pnpm voxel`（CLI 入口）。
+- 同机手动部署使用上面的显式回环地址。异地玩家把地址替换为管理员给的 HTTPS 源地址，如 `https://map.example.org`，不附加路径。`local` 仅供会发布地址的本地测试启动器使用。
+- `auto` 根据游戏内配对认定身份，也可改成玩家 ID 核对。更改地址或 ID 时重新运行上面的 map-config 命令。重载 Codex 配置或新开会话后，平时可直接让 Codex 调用 `show_map`，按需启动工作台。
+- 进服执行 `/axmap pair`，在 [本机工作台](http://127.0.0.1:18780/) 输入一次性配对码。有效期 120 秒，授权持续 7 天，可用 `/axmap revoke` 撤销。
+- 在「方块与模组」确认**实际含 mods 的实例目录**，按需开启或停用模组和方块。也可设置 `ARCHIVOX_CLIENT`。客户端资源扫描复用未变化的 JAR 缓存。
+- 执行 `/axmap wand`，用木斧左右点击两个对角，包含地面与屋顶上方空间。实时选区只能查看和保存。保存后同服已配对玩家可以看到快照，不能跟踪你的后续选点。
 
-<details>
-<summary>桌面端构建（Tauri / Rust 1.90+）</summary>
+## 4. 需要新施工时，仅在可信施工机配置
 
-- macOS 需要 Xcode Command Line Tools；Windows 需要 MSVC C++ Build Tools 与 WebView2。
-- 构建脚本：`apps/desktop/build-macos.sh`（Apple Silicon） / `apps/desktop/build-windows.ps1`（Windows x64）。
+编辑锁负责避免冲突，单有锁不能提交新建筑。施工机需使用同一用户的地图配对、客户端资源和已保存快照。将下面的配置合入该机 Codex 的 `config.toml`，使用绝对路径。由父进程注入第 2 步的两个环境变量，配置中不要填写令牌值。
 
-</details>
+```toml
+[mcp_servers.archivox-live]
+command = "node"
+args = ["D:/projects/Archivox/packages/live-agent/mcp.mjs"]
+cwd = "D:/projects/Archivox"
+env_vars = ["ARCHIVOX_TOKEN", "ARCHIVOX_PORT"]
+tool_timeout_sec = 150
+```
 
----
+施工机的地图配置必须解析到 `http://127.0.0.1:<ARCHIVOX_PORT>`。远程管理可通过受控隧道转发到服务器的回环端口，在施工机显式填写本地转发地址并重新配对。普通玩家的 HTTPS 地图入口不能直接提交施工。
 
-## 路线图
+1. 在选区库打开快照，选择「与 Agent 编辑此区域」。可先在 Codex 聊设计，无需一直占锁。编辑期间保持页面打开。
+2. 让 Codex 用 `read_selection` 核对选区版本和 `editing`，再用 `search_materials` 查候选。自由设计可通过 `generate_plan` 传相对坐标方块表、笔刷或蓝图。单独传 `wish` 只走内置示例模板。
+3. 确认坐标、预览和材料表，先 `validate_build` 后 `execute_build`。施工后检查回读和自动更新的快照。在「施工历史」对比、撤销或重做，完成后结束编辑。切回实时页不会更改木斧选点。
 
-- **L1 · 单工程与 Agent 施工工作台**（已发布，持续演进）：S2 内容寻址存储、v6 工程包、16³ 分页渲染、百万级二进制分片候选与归属审批、13 入口 / 10 域本地 MCP 与 Skill 体系。
-- **L2 · 多工程总装与新世界生成**（本版核心）：`.voxelsite` 一等资产库、高度场地形与平整遮罩、远近景 LOD、聚焦单单元编辑（16 格只读邻域）与流式 Java 1.20.1 新世界导出。
-- **L3 · 已有运行世界治理与高版本适配**（探索中）：面向已有运行世界的协作写入协议，以及 Java 1.21.1 等新版本生态适配。
+游戏内 `/axanim on`、`/axanim off`、`/axanim status` 控制本机动画。另有独立的 [游戏聊天许愿实验](WISH.md)，需要管理员运行 `pnpm wishes`，与上述地图 MCP 分开部署。
 
----
+## 参考图为什么还会有差距
 
-## 常见问题与社区
+客户端能显示的方块、桥接已适配的方块、玩家最终启用的方块是三个集合。框架有形状和覆面限制，实体、流体及复杂状态需要单独适配。Web 使用客户端静态模型及代表贴图，动态渲染、光照、光影包和真实游戏会有差异。轮廓受方块尺寸、可用斜率和建筑比例约束，不能保证从单张照片还原连续曲面或被遮挡的空间。
 
-<details>
-<summary><b>为什么当前默认目标是 Minecraft Java 1.20.1？</b></summary>
+下面是一条可直接交给 Codex 的示例。
 
-1.20.1 是当前大型建筑与机械动力（Create / Copycats+）模组生态最稳定的长期版本，Archivox 的方块状态表、高度图与世界导出均按 Java 1.20.1（`DataVersion = 3465`）严格对齐。更高版本（如 1.21.1）的适配正在探索推进中。
+> 先读取我选中的快照，按参考图拆分屋顶轮廓、主墙和木构。对比候选方块的连续铺贴效果，列出不可用材料和原因。用屋檐剖面、墙面样段和同角度游戏实拍核对，保留原始地形。先给方案，暂不施工。
 
-</details>
+[材料诊断与查询示例](studio-web/README.md#方块与模组) · [视觉返修](VISION.md) · [参考图与 Blender](CATHEDRAL.md) · [地形试建](TRIALS.md) · [大型工程](ALPINE.md)
 
-<details>
-<summary><b>本地 MCP 连接报 401 / 鉴权失败或提示窗口被占用怎么办？</b></summary>
+## 验证与故障排查
 
-1. 确认客户端填写的是面板中显示的 `/mcp` 地址（桌面默认 `http://127.0.0.1:4189/mcp`），并**移除早期版本残留的静态 `Authorization` 请求头**。
-2. 同一本机中继同一时刻仅服务一个活动工作台窗口；如打开了多个窗口，在目标窗口点击「接入此窗口」或先关闭/暂停旧窗口即可。
+| 现象 | 检查 |
+| --- | --- |
+| 无法配对 | 查服务器监听日志、桥接地址、配对码时效和登录身份。不要将游戏端口或本地 Web 端口填作桥接地址 |
+| 只能查看 | 核对是否打开保存的快照、持有编辑锁、可信机已配置施工 MCP，地图与施工地址一致 |
+| 方块能看到却不可用 | 查看服务器支持数量、玩家开关、框架覆面、客户端路径和缓存。仅安装模组不会自动获得施工支持 |
+| 施工中断 | 先核对现场与历史，确认加载区块和保护区。不要盲目重复提交。定期备份整个世界及桥接数据 |
+| 看到原版工程库 | 上游 Web 默认使用 4194，本分支的选区工作台使用 18780，两者的数据独立 |
 
-</details>
+开发验证用 `pnpm test:live`。需要对照工程编辑器时，执行 `pnpm build` 后运行 `pnpm serve:upstream`，访问 [本地原版界面](http://127.0.0.1:4194/)。测试启动器会操作专用的本地测试世界，请勿指向正式服。历史专题文档包含本机实验布局和早期使用流程，新部署以本页为准。
 
-<details>
-<summary><b>导出的 Java 1.20.1 世界放进游戏后存档列表看不到？</b></summary>
-
-请确认放入 Minecraft `saves/` 目录的是**直接包含 `level.dat` 的那一层文件夹**（Web 端下载的 `<工程名>.zip` 解压后若外层多套了一层同名目录，需把内层含 `level.dat` 的文件夹移入 `saves/`）。
-
-</details>
-
-欢迎通过 [GitHub Issues](https://github.com/ariamather/Archivox/issues) 反馈问题、提出需求，或分享你的建筑 Skill 与 `.voxelproj` / `.voxelsite` 作品！
-
----
-
-## 费用、许可与声明
-
-- **Archivox 工作台本身完全免费**；接入外部 Agent 或模型 API 产生的费用由所用服务商决定。
-- 本仓库源码依据 [Apache License 2.0](LICENSE) 开源；展示素材、示例工程、附加作品及第三方开源组件声明见 [NOTICE.md](NOTICE.md)。
-- Archivox 是独立开发的第三方工具，未经 Mojang 或 Microsoft 认可，亦无隶属关系。
+本仓库基于 [ariamather/Archivox](https://github.com/ariamather/Archivox)。保留了[上游中文说明](UPSTREAM.md)、[英文说明](README.en.md)、[许可证](LICENSE)与[第三方声明](NOTICE.md)。整合包、玩家地图、配对凭据和模组资源不随源码分发。

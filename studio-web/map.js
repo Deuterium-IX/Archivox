@@ -877,7 +877,6 @@ async function loadMaterials(args){
     text('modTotal',count(mods.size));
     if(!mods.has(selectedMod))selectedMod='';
     $('palette').hidden=false;
-    paletteStats();
     drawMods();
     drawCategories();
     filterBlocks();
@@ -893,10 +892,19 @@ async function loadMaterials(args){
   }
 }
 function paletteStats(){
-  const enabled=palette.blocks.reduce((n,b)=>n+Number(usable(b)),0);
-  text('paletteStats',count(palette.blocks.length)+' 个方块 · Agent 可用 '+count(enabled)+' 个');
+  const covers=new Set(palette.coverIds);
+  palette.hasCover=palette.blocks.some(b=>covers.has(b.id)&&b.supported&&b.allowed&&mods.get(b.mod)?.enabled);
+  let total=0,supported=0,enabled=0;
+  for(const b of palette.blocks){
+    if(selectedMod&&b.mod!==selectedMod)continue;
+    total++;
+    if(b.supported)supported++;
+    if(usable(b))enabled++;
+  }
+  text('paletteStats',(selectedMod?'当前模组':'全部模组')+' · 客户端 '+count(total)+' · 服务器支持 '+count(supported)+' · Agent 可用 '+count(enabled));
 }
-function usable(b){return !!(b.supported&&b.allowed&&mods.get(b.mod)?.enabled)}
+function needsCover(b){return b.mod==='framedblocks'&&!palette.hasCover}
+function usable(b){return !!(b.supported&&b.allowed&&mods.get(b.mod)?.enabled&&!needsCover(b))}
 async function togglePolicy(kind,item,button){
   if(paletteBusy)return;
   const field=kind==='mod'?'enabled':'allowed',enabled=!item[field];
@@ -922,6 +930,7 @@ async function togglePolicy(kind,item,button){
 }
 function drawMods(){
   if(!palette)return;
+  paletteStats();
   const search=$('modSearch').value.trim().toLowerCase();
   const nodes=[];
   function append(id,label,total,mod){
@@ -998,7 +1007,7 @@ function drawCategories(){
 }
 function details(b){
   const name=b.name||b.id;
-  const state=!b.supported?(b.reason||'暂不支持施工'):!mods.get(b.mod)?.enabled?'该模组已停用':!b.allowed?'该方块已停用':'Agent 可用';
+  const state=!b.supported?(b.reason||'暂不支持施工'):!mods.get(b.mod)?.enabled?'该模组已停用':!b.allowed?'该方块已停用':needsCover(b)?'没有可用覆面':'Agent 可用';
   $('blockDetails').replaceChildren(el('b',name),el('span',b.id),el('div',[mods.get(b.mod)?.name||b.mod,b.usage,state,!b.icon?'暂无图标':null].filter(Boolean).join(' · ')));
 }
 function filterBlocks(keep=false){
@@ -1013,7 +1022,7 @@ function filterBlocks(keep=false){
 function drawBatch(keep=false){
   const start=batch*pageSize,grid=$('blockGrid');
   const tiles=matched.slice(start,start+pageSize).map(b=>{
-    const node=el('button'),state=el('span',!b.supported?'仅浏览':!b.allowed?'已停用':!usable(b)?'模组停用':'Agent 可用');
+    const node=el('button'),state=el('span',!b.supported?'仅浏览':!b.allowed?'已停用':!mods.get(b.mod)?.enabled?'模组停用':needsCover(b)?'缺覆面':'Agent 可用');
     node.className=usable(b)?'blockTile usable':'blockTile';
     node.dataset.block=b.id;
     node.setAttribute('role','switch');

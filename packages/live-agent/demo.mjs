@@ -1,23 +1,12 @@
 // Windows demo for a separate, already-installed flat NeoForge server.
-import {spawn} from 'node:child_process';
-import {randomBytes} from 'node:crypto';
 import {createInterface} from 'node:readline';
-import {once} from 'node:events';
-import {readFile} from 'node:fs/promises';
-import {resolve,join} from 'node:path';
 import {createAgent,request} from './live.mjs';
+import {startFixture} from './fixture-server.mjs';
 
-const cwd = resolve(process.argv[2] || '../ax-server');
-const props = await readFile(join(cwd,'server.properties'),'utf8');
-if (!/^server-ip=127\.0\.0\.1\r?$/m.test(props) || !/^level-type=minecraft\\?:flat\r?$/m.test(props))
-  throw Error('Use only a local disposable superflat test server');
-process.env.ARCHIVOX_PORT='18767';
-process.env.ARCHIVOX_TOKEN=randomBytes(32).toString('hex');
-const java=process.env.JAVA_HOME ? join(process.env.JAVA_HOME,'bin','java.exe') : 'java';
-const mcp = process.argv.includes('--mcp');
-const server=spawn(java,['-Xmx3G','@libraries/net/neoforged/neoforge/21.1.248/win_args.txt','nogui'],
-  {cwd,stdio:['pipe',mcp?2:'inherit','inherit']});
-const ended=once(server,'exit');
+const mcp=process.argv.includes('--mcp');
+const {server,send,ready,close}=await startFixture('demo',{
+  directory:process.argv.slice(2).find(arg=>!arg.startsWith('--')),mcp
+});
 const box={dimension:'minecraft:overworld',min:[0,-61,0],max:[31,-40,31]};
 const agent=createAgent();
 const history=[];
@@ -48,29 +37,20 @@ async function run(line) {
     console.log('输入「施工」确认，或输入新愿望重新规划。');
   }
 }
-process.on('SIGINT',()=>{process.stdin.destroy();server.stdin.end('stop\n')});
-server.stdin.on('error',()=>{});
 try {
   let loaded=false;
-  for(let i=0;i<120;i++) {
-    if(server.exitCode!==null) throw Error('Server exited');
-    try {
-      if (!loaded) {
-        await request('scan',box).catch(e=>{if(!e.message.includes('Chunk not loaded'))throw e});
-        server.stdin.write('forceload add 0 0 31 31\n');
-        loaded=true;
-      }
-      await request('scan',box);
-      break;
-    } catch(e) {
-      if(i===119) throw e;
-      await new Promise(r=>setTimeout(r,1000));
+  await ready(async()=>{
+    if(!loaded){
+      await request('scan',box).catch(e=>{if(!e.message.includes('Chunk not loaded'))throw e});
+      send('forceload add 0 0 31 31');
+      loaded=true;
     }
-  }
+    await request('scan',box);
+  },120);
   if(mcp) {
     await import('./mcp.mjs');
   } else if(process.argv.includes('--smoke')) {
-    server.stdin.write('gamerule randomTickSpeed 0\n');
+    send('gamerule randomTickSpeed 0');
     await import('./smoke.mjs');
   } else {
     console.log('测试区 X/Z 0–31，地面 Y=-61。输入愿望，例如「建一座中世纪城堡」，也可以输入「施工」「撤销」「退出」。');
@@ -83,7 +63,4 @@ try {
     lines.close();
     process.stdin.unref?.();
   }
-} finally {
-  if(server.exitCode===null && !server.stdin.writableEnded) server.stdin.end('stop\n');
-  await ended;
-}
+} finally {await close()}

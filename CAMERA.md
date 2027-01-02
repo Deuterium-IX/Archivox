@@ -29,7 +29,7 @@ $env:JAVA_HOME=(Resolve-Path ../jdk21.0.13_1).Path
 - 自动计算可见外景、室内地面、净空、屋顶与视线。旁观者按多个中间坐标飞行，可穿墙。选不出合适房间时改拍室外近景。左上白天外景，右上白天室内，左下夜间外景，右下夜间室内。时间固定为 2000 和 18000 游戏刻。
 - 客户端确认位置、区块、时段及渲染状态后读取 Minecraft 帧缓冲。采用客户端实际玻璃、材质、光照与阴影设置，不额外启用光影包。渲染范围受客户端视距影响。仅拍摄游戏画面，不录制桌面或声音。
 - 通过 Codex 发送愿望、局部设计和客户端拼图。请勿在拍摄世界放置敏感内容。每轮按实拍结果提出修改，新旧方案按净差异限制在 96 格以内。两轮返修都重新试建和拍摄，最终依据图片和原愿望统一复评，保留旧版获胜的可能。评审结果有主观性。
-- 查看 .archivox-live 下同一编号的 .trials.html、.trials.json、.V*.png 与 .V*.*.png。JSON 记录相机坐标、角度、时刻与分数，报告内可点开原始图片。临时帧保存在 dx-client/archivox-camera。
+- 查看 .archivox-live 下同一编号的 .trials.html、.trials.json、.V*.png 与 .V*.*.png。JSON 记录相机坐标、角度、时刻与分数，报告内可点开原始图片。临时帧保存在 dx-client/archivox-camera。手动运行 studio.mjs 或 alpine.mjs 时，可将 `ARCHIVOX_CAMERA_DIR` 指向独立拍摄客户端的 `archivox-camera` 目录。
 - 本地独立服没有整合包专用聊天后端，拍摄客户端副本停用 deuterium-chat 与 deuterium-chat-toast-fix。主游戏目录和日常服务器均不修改。相机协议见 [client-camera](client-camera/README.md)。
 
 ## 本机实测

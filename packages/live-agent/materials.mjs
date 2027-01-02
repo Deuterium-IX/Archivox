@@ -131,7 +131,9 @@ export function combine(scan,runtime,policy){
   }
   const covers=camoMaterials.filter(name=>!disabledMods.has('minecraft')&&
     supported.has('minecraft:'+name)&&!disabled.has('minecraft:'+name)&&(!runtime||live.has('minecraft:'+name)));
-  const enabled=b=>b.allowed&&b.supported&&mods.get(b.mod).enabled&&(!b.id.startsWith('framedblocks:')||covers.length>0);
+  const restriction=b=>b.reason||(!mods.get(b.mod).enabled?'玩家已停用该模组':
+    !b.allowed?'玩家已停用该方块':b.mod==='framedblocks'&&!covers.length?'没有可用覆面':'');
+  const enabled=b=>!restriction(b);
   return {mods:[...mods.values()],blocks:items,icons,enabled,detail:b=>{
     const a=assets.get(b.id),r=live.get(b.id);
     let properties=r?.properties||a?.properties;
@@ -154,13 +156,13 @@ export function combine(scan,runtime,policy){
     // Never suggest raw type, solid, glowing, variant, etc. as writable defaults.
     const defaults=r?.defaults&&Object.fromEntries(Object.entries(r.defaults)
       .filter(([name,value])=>properties?.[name]?.includes(value)));
-    return {...b,enabled:enabled(b),modName:mods.get(b.mod).name,description:clean(r?.description||a?.description,220),
+    return {...b,enabled:enabled(b),reason:restriction(b),modName:mods.get(b.mod).name,description:clean(r?.description||a?.description,220),
       properties,defaults,model:a?.model,kind:r?.kind,render:r?.render,tags:(r?.tags||[]).slice(0,14),
       light:r?.light,solid:r?.solid,blockEntity:r?.blockEntity};
   }};
 }
 
-const evidence='usage 是用途建议。kind、tags、light 和 solid 来自客户端注册表，light 是默认发光等级，solid 不是碰撞箱。renderBounds 是默认或首个可用状态的静态模型范围，XYZ 每格 16 单位，faces 为面数，sprites 为贴图数。形状会随朝向和连接变化。框架以形状和 camo 为准。texture 是代表贴图首帧的像素统计，不代表整块透光率或可通行面积。';
+const evidence='usage 是用途建议。light 是默认发光等级，solid 不是碰撞箱。renderBounds 是代表状态的静态模型边界，每格 16 单位。框架以形状和 camo 为准。texture 只统计代表贴图首帧，lumaStdDev 为不透明像素亮度的标准差（0–255 标度），小值通常更素净。swatch 为图中从 1 开始的行列，每项平铺 3×2 次，未模拟光照。仅 enabled=true 可选。';
 // Only read validated local cache entries. Cache measurements by asset hash,
 // not by block name, so a changed texture in a new jar gets a fresh reading.
 const measurements=new Map();
@@ -168,12 +170,18 @@ export function measureTexture(bytes){
   const image=decodeTexture(bytes,n=>n<=262144);
   if(!image)return;
   const {width,height,pixels}=image;
-  let clear=0,partial=0;
+  let clear=0,partial=0,opaque=0,sum=0,squares=0;
   for(let i=3;i<pixels.length;i+=4){
     if(!pixels[i])clear++;
     else if(pixels[i]<255)partial++;
+    else{
+      const luma=.2126*pixels[i-3]+.7152*pixels[i-2]+.0722*pixels[i-1];
+      opaque++;sum+=luma;squares+=luma*luma;
+    }
   }
-  return {width,height,clearPixels:clear,translucentPixels:partial};
+  const contrast=opaque>1?Math.sqrt(Math.max(0,squares/opaque-(sum/opaque)**2)):undefined;
+  return {width,height,clearPixels:clear,translucentPixels:partial,
+    ...(contrast===undefined?{}:{lumaStdDev:Math.round(contrast*10)/10})};
 }
 async function describe(index,row){
   const detail=index.detail(row),path=index.icons.get(row.icon);
@@ -186,6 +194,35 @@ async function describe(index,row){
     detail.texture=await measurements.get(path);
   }
   return detail;
+}
+
+// Compare repeated texture patterns, not bare frame placeholders. Only decode
+// locally indexed PNGs. Block names and other mod text never enter the SVG.
+export async function materialSheet(blocks,icons){
+  const slots=[];
+  for(const b of blocks){
+    if(slots.length===16)break;
+    const path=icons.get(b.icon);
+    if(!path||!b.texture||b.mod==='framedblocks')continue;
+    try{
+      if((await stat(path)).size>512*1024)continue;
+      const bytes=await readFile(path);
+      if(!decodeTexture(bytes,n=>n<=262144))continue;
+      slots.push({b,png:bytes.toString('base64')});
+    }catch{/* The client cache may have been refreshed. */}
+  }
+  if(!slots.length)return;
+  const {Resvg}=await import('@resvg/resvg-js');
+  const cols=Math.min(4,slots.length),w=cols*200,h=Math.ceil(slots.length/cols)*136;
+  const body=slots.map(({b,png},i)=>{
+    const col=i%cols,row=Math.floor(i/cols);
+    b.swatch={row:row+1,column:col+1};
+    const tile='<svg width="64" height="64" overflow="hidden"><image image-rendering="optimizeSpeed" width="64" height="64" preserveAspectRatio="xMinYMin slice" href="data:image/png;base64,'+png+'"/></svg>';
+    return '<g transform="translate('+(4+200*col)+' '+(4+136*row)+')"><defs><g id="t'+i+'">'+tile+'</g></defs>'+
+      Array.from({length:6},(_,j)=>'<use href="#t'+i+'" x="'+(j%3*64)+'" y="'+(j<3?0:64)+'"/>').join('')+'</g>';
+  }).join('');
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'"><rect width="100%" height="100%" fill="#999"/>'+body+'</svg>';
+  return new Resvg(svg,{font:{loadSystemFonts:false}}).render().asPng();
 }
 
 let last,pending,icons=new Map();
@@ -227,26 +264,40 @@ export async function materialPage(policy,body){
   if(Object.hasOwn(body,'clientPath'))options.clientPath=body.clientPath;
   const {scan,path,runtime}=await load(options);
   const result=combine(scan,runtime,policy);icons=result.icons;
-  return {clientPath:path,mods:result.mods,blocks:result.blocks,revision:policy.revision,
+  return {clientPath:path,mods:result.mods,blocks:result.blocks,coverIds:camoMaterials.map(name=>'minecraft:'+name),revision:policy.revision,
     stats:{...scan.stats,runtime:!!runtime,issues:scan.issues.length},issues:scan.issues.slice(0,12)};
 }
-export async function searchMaterials(policy,{query='',mod='',limit=24,includeDisabled=false}={}){
-  const {scan,path,runtime}=await load();
+export async function searchMaterials(policy,args={}){
+  return queryCatalog(await load(),policy,args);
+}
+function coverage(rows,enabled){
+  let supported=0,usable=0;
+  for(const b of rows){if(b.supported)supported++;if(enabled(b))usable++}
+  return {client:rows.length,supported,enabled:usable};
+}
+export async function queryCatalog({scan,path,runtime},policy,{query='',mod='',limit=24,offset=0,includeDisabled=false,ids,swatches=false}={}){
   const result=combine(scan,runtime,policy);
-  const words=query.toLowerCase().trim().split(/\s+/);
+  const words=query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   const modNames=new Map(result.mods.map(m=>[m.id,m.name]));
   const registry=new Map(runtime?.blocks.map(b=>[b.id,b])||[]);
-  const found=result.blocks.filter(b=>{
-    if((!includeDisabled&&!result.enabled(b))||(mod&&b.mod!==mod))return false;
+  const matches=result.blocks.filter(b=>{
+    if(mod&&b.mod!==mod||ids&&!ids.includes(b.id))return false;
+    if(!words.length)return true;
     const r=registry.get(b.id);
     const text=[b.id,b.name,b.category,b.usage,modNames.get(b.mod),...b.tabs,r?.kind,...(r?.tags||[])].join(' ').toLowerCase();
     return words.every(key=>text.includes(key));
   });
-  const selected=found.slice(0,Math.max(1,Math.min(limit,50)));
+  if(ids)matches.sort((a,b)=>ids.indexOf(a.id)-ids.indexOf(b.id));
+  const found=includeDisabled?matches:matches.filter(result.enabled);
+  const selected=found.slice(offset,offset+Math.max(1,Math.min(limit,50)));
   const blocks=await Promise.all(selected.map(b=>describe(result,b)));
   await addModelFacts(blocks,{scan,runtime});
-  return {clientPath:path,runtime:!!runtime,total:found.length,revision:policy.revision,evidence,
-    mods:result.mods.filter(m=>m.id===mod||(!mod&&m.enabled&&found.some(b=>b.mod===m.id))).map(m=>({...m,description:m.description.slice(0,120)})).slice(0,32),
+  const pageMods=new Set(selected.map(b=>b.mod));
+  const sheet=swatches?await materialSheet(blocks,result.icons):undefined;
+  return {clientPath:path,runtime:!!runtime,total:found.length,offset,
+    nextOffset:offset+blocks.length<found.length?offset+blocks.length:null,
+    coverage:coverage(matches,result.enabled),revision:policy.revision,evidence,sheet,
+    mods:result.mods.filter(m=>m.id===mod||pageMods.has(m.id)).map(m=>({...m,description:m.description.slice(0,120)})),
     blocks};
 }
 export async function designMaterials(policy,wish=''){
@@ -259,7 +310,7 @@ export async function designGuide(scan,runtime,policy,wish=''){
   const info=new Map(index.mods.map(m=>[m.id,m]));
   const keywords=new Set(wish.toLowerCase().match(/交互|工作台|工坊|织布|制图|切石|砂轮|框架|斜坡|面板|盆景|坐垫|采光|天窗|窗|玻璃|隔断|透视|遮光|照明|铺地|地砖|铺装|台阶|装饰|灯|室内|椅|桌|屋顶|屋檐|楼梯|柱|墙|栏杆|石|砖|木|[a-z0-9_]+/g));
   if(/功能|工坊|交互/.test(wish))keywords.add('可交互');
-  if(/坡顶|屋面|屋顶|屋檐|瓦面|筒瓦|唐破风/.test(wish)){
+  if(/坡顶|屋面|屋顶|屋檐|瓦面|筒瓦|唐破风|瓦顶/.test(wish)){
     keywords.add('斜坡');
     keywords.add('筒瓦');
   }
@@ -267,6 +318,17 @@ export async function designGuide(scan,runtime,policy,wish=''){
     keywords.add('曲面');
     keywords.add('半坡');
     keywords.add('缓坡');
+  }
+  if(/素净|素色|整洁|纯色|朱墙|红墙|粉墙|抹灰/.test(wish)){
+    const colors=[];
+    if(/朱|红/.test(wish))colors.push('red');
+    if(/白|粉墙/.test(wish))colors.push('white');
+    if(!colors.length)keywords.add('concrete');
+    for(const color of colors){
+      keywords.add(color+'_concrete');
+      keywords.add(color+'_terracotta');
+      keywords.add(color+'_wool');
+    }
   }
   if(/屏风|薄墙|隔断/.test(wish))keywords.add('竖板');
   if(/道路|参道|街道|步道/.test(wish))keywords.add('铺路');
@@ -279,6 +341,7 @@ export async function designGuide(scan,runtime,policy,wish=''){
     const text=(row.name+row.usage+row.id).toLowerCase();
     let score=wish.includes(row.name)||wish.includes(row.id)?100:0;
     for(const term of keywords)if(text.includes(term))score+=term.length>1?4:1;
+    if(row.id.endsWith('_concrete')&&keywords.has(row.id.split(':')[1]))score+=5;
     if(daylight&&row.id==='minecraft:tinted_glass')score-=12;
     rank.set(row,score);
     if(!groups.has(row.mod))groups.set(row.mod,[]);
@@ -301,6 +364,7 @@ export async function designGuide(scan,runtime,policy,wish=''){
       properties:properties&&Object.keys(properties).length?properties:undefined};
   }
   const guide={available:usable.map(b=>b.id),revision:policy.revision,enabled:usable.length,runtime:!!runtime,disabledMods:policy.disabledMods,evidence,
+    coverage:coverage(index.blocks,index.enabled),sampleNote:'仅展示部分样本。可用范围由服务器支持、玩家设置和本机资源共同决定。',
     disabledBlocks:policy.disabledBlocks.slice(0,80),
     palette:await Promise.all(groupsData.slice(0,32).map(async ([mod,rows])=>({mod,name:info.get(mod).name,count:rows.length,
       description:info.get(mod).description.slice(0,120),

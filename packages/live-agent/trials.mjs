@@ -111,7 +111,7 @@ async function runTrials(scan,wish,{call,terrain=false,generate=codexDesign,prog
     if(!t.native?.verified||!t.native.undone||t.native.count!==t.changes.length)throw Error('教堂模拟失败');
     return {best:t,candidates:[t],engine:audit.engine,rejected:[],attempt:1,rounds:0,source:snapshot(scan),terrain:false};
   }
-  const prompt=designBrief(scan,wish,previous,terrain)+context+'\n以上是单个方案的格式。最终必须输出 {"candidates":[方案A,方案B,方案C]}，恰好三个有实质差异的紧凑可施工方案。三者都必须完整满足同一愿望，不能以简化功能来提高分数。房屋标记 habitable:true，地板 y=0，北面最小 z 中点预留两格高入口，用户要求先封闭试验时初稿不留门。可进入房屋务必让地板铺满整个包围盒的 y=0（包括屋檐投影），墙从 y=1 开始，室内 y=1 至 3 留空，shell 要从 y=0 开始以免多铺一层阻塞室内。门内至少留两格进深的通道。每个方案尽量 8–20 个操作，禁止解释。';
+  const prompt=designBrief(scan,wish,previous,terrain)+context+'\n以上是单个方案的格式。最终必须输出 {"candidates":[方案A,方案B,方案C]}，恰好三个有实质差异的紧凑可施工方案。三者都必须完整满足同一愿望，不能以简化功能来提高分数。房屋标记 habitable:true，地板 y=0，北面最小 z 中点预留两格高入口，用户要求先封闭试验时初稿不留门。可进入房屋务必让地板铺满整个包围盒的 y=0（包括屋檐投影），墙从 y=1 开始，室内 y=1 至 3 留空，shell 要从 y=0 开始以免多铺一层阻塞室内。门内至少留两格进深的通道。按建筑复杂度分配操作，保留参考中的轮廓、留白和材质分区，禁止解释。';
   let feedback='',attempt=0;
   for(;attempt<3&&candidates.length<3;){
     attempt++;

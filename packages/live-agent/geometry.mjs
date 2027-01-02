@@ -32,6 +32,8 @@ export const instructions = [
   '木种_fence、glass_pane、颜色_stained_glass_pane、iron_bars 按相邻关系明确写连接如 [east=true,west=true]。可用木种_leaves[persistent=true]、chain[axis=y]、lantern 或 soul_lantern，灯笼需下方承托或 [hanging=true] 接上方竖直链条或整块。禁止 waterlogged=true。',
   '仅在确认目标服已安装相应模组时，允许以下无属性装饰块，名称须含前缀：'+decorationIds.join(' ')+'。',
   '安装对应模组后可用 another_furniture:spruce_chair[facing=north]，木种 oak/spruce/dark_oak，家具 chair/table/bench。FramedBlocks 斜坡 framedblocks:framed_slope[camo=deepslate_tiles,facing=east,half=bottom] 可选 top/bottom；竖面板 framedblocks:framed_panel[camo=stone_bricks,facing=east]。覆面 camo 必填，仅允许 '+camoMaterials.join(' ')+'。禁止 NBT。',
+  '根据参考图先区分主墙、柱梁、瓦面、收边与点缀。整洁墙面优先用同材连续铺面，检查 lumaStdDev 和重复拼缝。不要为材质多样性在同一面随机换色。按不同区域分别控制明暗和纹理尺度。',
+  '弧檐先沿横截面标出起翘、反弯和峰顶，再按切线拼接。仅在目录支持时，用 framedblocks:framed_slope_slab 的 top_half=false 和 framed_elevated_slope_slab 连成两格升一格的缓坡，framed_layered_cube 的 layers 为 1–8，facing=up 从底部加厚，camo 须可用。yuushya:gray_tile_lower 和 gray_tile_upper 沿 facing 交替铺瓦。保持木檐和压边各自连续。',
   '先确定建筑用途、文化特征、主次空间和参考图中的留白。生活感来自符合场所的活动痕迹，不能擅自改成功能不同的建筑。例如和风神社应保留参道和拜殿的仪式空间，用注连绳、纸垂、格栅等体现细节。把文书工作安排在侧面社务所，不在参道布摊或在拜殿放家居。',
   '按实际活动查允许的材料，勿为增加模组用量堆放无关设备。按需为工作台、织布机 loom[facing=north]、切石机 stonecutter[facing=north]、砂轮 grindstone[face=floor,facing=north] 等预留操作位和通道。花盆和地毯下要有承托。陈设与交互方块分开说明。',
   '选材时先核对用途、结构厚度、朝向、支撑、碰撞与开口，再对照贴图。模型路径和透明像素无法证明能通行或能采光。light 只指发光等级，不能根据颜色或名称推断。检查门前净空与窗后的遮挡。',

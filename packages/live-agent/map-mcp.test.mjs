@@ -47,11 +47,13 @@ test('local Codex stdio tool can follow an explicit player on a configured bridg
   const child=spawn(process.execPath,[join(import.meta.dirname,'map-mcp.mjs')],{cwd:dir,windowsHide:true,
     env:{...process.env,CODEX_HOME:dir,ARCHIVOX_HOME:dir}});
   let out='';child.stdout.on('data',part=>out+=part);
-  child.stdin.end([['tools/list',{}],['tools/call',{name:'read_selection'}],['tools/call',{name:'read_selection',arguments:{expectedRevision:'stale'}}]].map(([method,params],id)=>JSON.stringify({id,method,params,jsonrpc:'2.0'})).join('\n')+'\n');
+  child.stdin.end([['tools/list',{}],['tools/call',{name:'read_selection',arguments:{wish:'神社'}}],['tools/call',{name:'read_selection',arguments:{expectedRevision:'stale'}}]].map(([method,params],id)=>JSON.stringify({id,method,params,jsonrpc:'2.0'})).join('\n')+'\n');
   const [code]=await once(child,'close');assert.equal(code,0);
   assert(!out.includes(token));
   const [list,read,stale]=out.trim().split('\n').map(s=>JSON.parse(s).result);
   assert.deepEqual(list.tools.map(t=>t.name),['read_selection','search_materials','show_map']);
+  assert.equal(list.tools[0].inputSchema.properties.wish.type,'string');
+  assert.equal(list.tools[1].inputSchema.properties.offset.minimum,0);
   const reply=JSON.parse(read.content[0].text);
   assert.equal(reply.player,'Builder2');
   assert(stale.isError);assert.match(stale.content[0].text,/已改变/);

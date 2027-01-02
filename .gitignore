@@ -2,3 +2,9 @@ node_modules/
 dist/
 .DS_Store
 /.archivox-live/
+.env
+.env.local
+/archivox-map.json
+/archivox-map/
+/archivox-materials/
+javac.*.args
