@@ -56,12 +56,16 @@ async function handle(req,res){
     if(path==='/library'&&req.method==='GET'){
       try{return send(200,await feed.operation('library'))}catch(e){return send(400,{error:e.message})}
     }
-    if(req.method==='POST'&&['/pair','/switch','/save','/edit','/refresh','/delete','/lock','/renew','/unlock','/materials','/material-policy','/history','/compare','/animation','/undo','/redo'].includes(path)){
+    if(req.method==='POST'&&['/pair','/switch','/save','/edit','/refresh','/delete','/lock','/renew','/unlock','/singleplayer','/materials','/material-policy','/history','/compare','/animation','/undo','/redo'].includes(path)){
       if(req.headers.origin!=='http://'+authority||req.headers['x-archivox']!=='map'||req.headers['content-type']?.split(';')[0]!=='application/json')return send(403,{error:'请使用本机网页'});
       let body='';req.setEncoding('utf8');
       for await(const chunk of req){body+=chunk;if(body.length>4096)return send(413,{error:'输入过长'})}
       try{
         const args=JSON.parse(body);
+        if(path==='/singleplayer'){
+          const {createSingleplayer}=await import('../packages/live-agent/singleplayer.mjs');
+          return send(200,await createSingleplayer(feed,args));
+        }
         if(path==='/materials'){
           const {materialPage}=await import('../packages/live-agent/materials.mjs');
           return send(200,await materialPage(await feed.operation('materials',{}),args));

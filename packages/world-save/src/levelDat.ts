@@ -5,8 +5,9 @@ import type { Entrance } from "./layout.ts";
 import type { FlatTerrain } from "./terrain.ts";
 
 export async function levelDat(levelName: string, seed: bigint, terrain: FlatTerrain, spawn: Entrance, now: number,
-    biome = "minecraft:plains", rules: Record<string, boolean | number> = {}) {
-  const version = new Int32(JAVA_1201_DATA_VERSION);
+    biome = "minecraft:plains", rules: Record<string, boolean | number> = {},
+    format: { name: string; dataVersion: number } = { name: "1.20.1", dataVersion: JAVA_1201_DATA_VERSION }) {
+  const version = new Int32(format.dataVersion);
   const zero = new Int32(0);
   const dimensions = {
     "minecraft:overworld": {
@@ -25,7 +26,7 @@ export async function levelDat(levelName: string, seed: bigint, terrain: FlatTer
     },
   };
   const Data: CompoundTag = {
-    DataVersion: version, version: new Int32(19133), Version: { Id: version, Name: "1.20.1", Series: "main", Snapshot: false },
+    DataVersion: version, version: new Int32(19133), Version: { Id: version, Name: format.name, Series: "main", Snapshot: false },
     LevelName: levelName, GameType: new Int32(1), Difficulty: false, DifficultyLocked: false, hardcore: false,
     allowCommands: true, initialized: true, Time: 0n, DayTime: 6000n, LastPlayed: BigInt(now),
     raining: false, thundering: false, rainTime: zero, thunderTime: zero, clearWeatherTime: zero,

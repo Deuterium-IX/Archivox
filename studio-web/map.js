@@ -16,7 +16,7 @@ function notify(message){
   notice=setTimeout(()=>$('toast').hidden=true,4800);
 }
 async function api(url,data){
-  const options={cache:'no-store',signal:AbortSignal.timeout(url==='/materials'?240000:url==='/undo'||url==='/redo'?150000:data?95000:30000)};
+  const options={cache:'no-store',signal:AbortSignal.timeout(url==='/materials'||url==='/singleplayer'?240000:url==='/undo'||url==='/redo'?150000:data?95000:30000)};
   if(data)Object.assign(options,{method:'POST',headers:{'content-type':'application/json','x-archivox':'map'},body:JSON.stringify(data)});
   const response=await fetch(url,options);
   const result=await response.json();
@@ -24,6 +24,7 @@ async function api(url,data){
   return result;
 }
 function show(next){
+  if(page!==next)hideSingleTip();
   page=next;
   $('welcome').hidden=page!=='pair';
   $('workspace').hidden=page!=='view';
@@ -42,6 +43,7 @@ function visible(loaded){
   if(!loaded)$('lock').disabled=true;
   if(!loaded){
     key=place=model=null;
+    $('singleplayer').disabled=true;
     text('metrics','');
     text('inspect','');
   }
@@ -80,6 +82,7 @@ function setSource(s){
   permissions();
 }
 function permissions(){
+  singlePermissions();
   $('lock').disabled=working||!source?.active||!model||model.revision!==source?.revision||!!source.lock;
   $('save').disabled=working||!model;
   $('unlock').disabled=$('libraryUnlock').disabled=working;
@@ -282,6 +285,77 @@ async function switchTo(id){
   }finally{working=false;permissions()}
 }
 $('libraryBack').onclick=$('back').onclick=()=>switchTo(null);
+const singleButtons=[$('singleplayer'),$('librarySingleplayer')],singleTip=$('singleTip');
+function singleReady(){
+  const item=source?.active;
+  if(!source?.paired||!item?.id||!source.revision||working)return false;
+  if(page==='library')return records.some(r=>r.id===item.id&&r.version===item.version);
+  return page==='view'&&model?.snapshot===item.id&&model.revision===source.revision;
+}
+function singlePermissions(){
+  const ready=singleReady();
+  for(const button of singleButtons){
+    button.hidden=!source?.active;
+    button.disabled=!ready;
+  }
+  if(!ready)hideSingleTip();
+}
+function hideSingleTip(){singleTip.hidden=true}
+function showSingleTip(event){
+  const button=event.currentTarget;
+  if(button.disabled)return;
+  singleTip.hidden=false;
+  const rect=button.getBoundingClientRect(),width=singleTip.offsetWidth;
+  singleTip.style.left=Math.max(12,Math.min(innerWidth-12-width,rect.left+(rect.width-width)/2))+'px';
+  singleTip.style.top=(rect.bottom+10+singleTip.offsetHeight<innerHeight?rect.bottom+8:Math.max(8,rect.top-8-singleTip.offsetHeight))+'px';
+}
+for(const button of singleButtons){
+  button.onmouseenter=button.onfocus=showSingleTip;
+  button.onmouseleave=button.onblur=hideSingleTip;
+  button.onclick=createSingle;
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')hideSingleTip()});
+window.addEventListener('resize',hideSingleTip);
+window.addEventListener('scroll',hideSingleTip);
+async function createSingle(){
+  if(!singleReady())return;
+  const target={id:source.active.id,revision:source.revision};
+  working=true;
+  stop();
+  permissions();
+  for(const button of singleButtons)button.textContent='正在创建存档…';
+  try{
+    const {name,path,blocks,guide,warnings=[]}=await api('/singleplayer',target);
+    text('singleInfo',name+' · '+count(blocks)+' 个方块');
+    $('singleWarnings').replaceChildren(...warnings.map(message=>el('li',message)));
+    $('singleWarnings').hidden=!warnings.length;
+    $('singlePath').value=path;
+    $('singlePrompt').value='请先读取单人存档说明文件「'+guide+'」，在这个本地副本里继续创作，必要时可以制作新模型和材质。请勿修改服务器地图。';
+    text('copyStatus','');
+    $('singleDialog').showModal();
+  }catch(e){
+    notify(e.name==='TimeoutError'?'创建超时，请先查看单人游戏存档列表，避免重复创建。':e.message);
+  }finally{
+    working=false;
+    for(const button of singleButtons)button.textContent='创建单人存档';
+    if(page==='library')await library(true);
+    else await sync();
+  }
+}
+async function copySingle(id){
+  const field=$(id);
+  try{
+    await navigator.clipboard.writeText(field.value);
+    text('copyStatus',id==='singlePath'?'存档路径已复制':'提示词已复制，可粘贴到新的 Codex 对话。');
+  }catch{
+    field.focus();
+    field.select();
+    text('copyStatus','已选中文本，请手动复制。');
+  }
+}
+$('copyPath').onclick=()=>copySingle('singlePath');
+$('copyPrompt').onclick=()=>copySingle('singlePrompt');
+$('closeSingle').onclick=()=>$('singleDialog').close();
 const dialog=$('saveDialog');
 let savingRevision;
 $('save').onclick=async()=>{
@@ -448,6 +522,7 @@ async function library(poll=false){
   const ticket=generation;
   show('library');
   if(!poll){
+    $('librarySingleplayer').hidden=true;
     $('libraryBack').hidden=true;
     text('current','');
     $('tree').replaceChildren();
@@ -462,6 +537,7 @@ async function library(poll=false){
     if(!status.paired){show('pair');return}
     const before=records;
     records=result.items.sort((a,b)=>updated(b).localeCompare(updated(a)));
+    singlePermissions();
     const active=records.find(item=>item.id===status.active?.id)||status.active;
     $('libraryBack').hidden=!active;
     text('current','Codex 当前选区 · '+(active?active.ownerName+' / '+active.name:'我的私有实时选区'));
@@ -475,6 +551,7 @@ async function library(poll=false){
     if(ticket===generation){
       text('items',e.message);
       records=[];
+      singlePermissions();
     }
   }finally{
     if(ticket===generation&&page==='library')timer=setTimeout(()=>library(true),5000);

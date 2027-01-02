@@ -31,6 +31,7 @@
       <div id="lockStatus" class="lockStatus" role="status"></div>
     </div>
     <div class="snapshotActions"><div id="manage" class="controls" hidden></div>
+      <button id="singleplayer" class="singleplayer" aria-describedby="singleTip" hidden>创建单人存档</button>
       <button id="history" hidden><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3v5h5M3 7a7.5 7.5 0 1 1 .3 7M10 6v4l3 2"/></svg>施工历史</button>
       <button id="back" hidden>回到我的实时选区</button>
       <button id="save" disabled>保存并共享</button>
@@ -72,7 +73,10 @@
 <main id="library" hidden>
   <div class="source">
     <div><h1>选区库</h1><span id="current"></span><div id="libraryLockStatus" class="lockStatus" role="status"></div></div>
-    <div class="snapshotActions"><button id="libraryBack">回到我的实时选区</button><button id="libraryUnlock" hidden>结束编辑</button></div>
+    <div class="snapshotActions">
+      <button id="librarySingleplayer" class="singleplayer" aria-describedby="singleTip" hidden>创建单人存档</button>
+      <button id="libraryBack">回到我的实时选区</button><button id="libraryUnlock" hidden>结束编辑</button>
+    </div>
   </div>
   <p>打开快照后，可在 Codex 中围绕该区域讨论设计。所有已配对玩家都能按原范围刷新快照，作者和在线 OP 可以编辑或删除。Agent 施工或撤销后会自动刷新受影响的快照。</p>
   <section class="catalog">
@@ -117,6 +121,19 @@
     </section>
   </section>
 </main>
+<div id="singleTip" role="tooltip" hidden>把当前快照保存到本机。在新的 Codex 对话中，可以让 Agent 在单人存档里更自由地创作，包括制作新模型和材质。改动不会同步回服务器。</div>
+<dialog id="singleDialog" aria-labelledby="singleTitle">
+  <h2 id="singleTitle">已创建单人存档</h2>
+  <p id="singleInfo"></p>
+  <p>在同一整合包的「单人游戏」中打开。此副本独立于服务器，后续修改不会自动同步。</p>
+  <ul id="singleWarnings" hidden></ul>
+  <label for="singlePath">本机存档目录</label>
+  <div class="copyRow"><input id="singlePath" readonly><button id="copyPath">复制路径</button></div>
+  <label for="singlePrompt">粘贴到新的 Codex 对话</label>
+  <textarea id="singlePrompt" rows="5" readonly></textarea>
+  <div id="copyStatus" role="status"></div>
+  <div class="actions"><button id="closeSingle">完成</button><button id="copyPrompt" class="primary">复制提示词</button></div>
+</dialog>
 <dialog id="saveDialog">
   <form id="saveForm">
     <h2>保存共享快照</h2>

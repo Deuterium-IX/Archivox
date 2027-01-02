@@ -84,6 +84,17 @@ aside{background:#fbfcfb;border-right:1px solid var(--line)}
 #tree summary button{padding-left:7px}
 .snapshotActions,.controls{display:flex;align-items:center;gap:4px;flex:none}
 .snapshotActions{gap:10px;flex-wrap:wrap;justify-content:flex-end;max-width:53%}
+.singleplayer{color:var(--green);border-color:#bfd9cd}
+#singleTip{position:fixed;z-index:5;pointer-events:none;max-width:min(320px,calc(100vw - 24px));padding:11px 15px;border-radius:10px;background:#203c35;color:white;box-shadow:0 7px 20px #1b403621;font-size:13px;line-height:1.65}
+#singleDialog{width:min(530px,96vw);overflow-wrap:anywhere}
+#singleInfo,#copyStatus{color:var(--green)}
+#singleWarnings{padding:10px 16px 10px 30px;color:#854f15;background:#fff6e7;border-radius:9px}
+#singleDialog label{font-size:13px}
+.copyRow{display:flex;gap:8px}
+#singleDialog #singlePath{margin:0;padding:9px 11px}
+#singlePrompt{display:block;width:100%;color:inherit;font:inherit;padding:10px 12px;border:1px solid #cfdad3;border-radius:9px;background:#fcfdfc;resize:vertical}
+#copyStatus{margin-top:8px;font-size:13px}
+#singleDialog .actions{margin-top:14px}
 .lockStatus,.record .lockTag{color:var(--green);font-size:13px;font-weight:600;overflow-wrap:anywhere}
 .lockStatus:not(:empty){margin-top:5px}
 .lockStatus.warning,.record .lockTag.warning{color:#93510a}

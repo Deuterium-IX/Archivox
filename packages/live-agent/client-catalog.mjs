@@ -87,7 +87,11 @@ async function inputs(dir){
       if(info)locales.push({lang,file,size:info.size,mtime:info.mtimeMs});
     }
   }
-  return {files,locales,vanilla};
+  return {files,locales,vanilla,gameDir:local.length?selected:dir};
+}
+
+export async function gameDirectory(clientPath){
+  return (await inputs(clientPath)).gameDir;
 }
 
 // A few local asset packs exceed the upload reader's 128 MiB cap. Use only

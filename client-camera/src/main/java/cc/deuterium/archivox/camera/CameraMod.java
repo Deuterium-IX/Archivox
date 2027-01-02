@@ -128,8 +128,10 @@ public final class CameraMod {
                 reply(null);
                 return;
             }
-            if (action.equals("map-pier") || action.equals("map-inn") || action.equals("map-roof")) {
+            if (action.equals("map-pier") || action.equals("map-inn") || action.equals("map-roof")
+                    || action.equals("wand-first") || action.equals("wand-second")) {
                 var pos = switch(action) {
+                    case "wand-first","wand-second" -> mc.player.blockPosition().below();
                     case "map-pier" -> new net.minecraft.core.BlockPos(-159,65,-71);
                     case "map-inn" -> new net.minecraft.core.BlockPos(-105,84,-90);
                     default -> new net.minecraft.core.BlockPos(-115,84,-90);
@@ -138,7 +140,7 @@ public final class CameraMod {
                     || mc.gameMode==null || !mc.player.blockPosition().equals(pos.above())
                     || mc.level.isEmptyBlock(pos)) return;
                 var up = net.minecraft.core.Direction.UP;
-                if (action.equals("map-pier")) mc.gameMode.startDestroyBlock(pos,up);
+                if (action.equals("map-pier") || action.equals("wand-first")) mc.gameMode.startDestroyBlock(pos,up);
                 else mc.gameMode.useItemOn(mc.player,net.minecraft.world.InteractionHand.MAIN_HAND,
                     new net.minecraft.world.phys.BlockHitResult(pos.getCenter().add(0,.5,0),up,pos,false));
                 reply(null);

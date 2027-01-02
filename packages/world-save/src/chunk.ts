@@ -7,10 +7,11 @@ import type { FlatTerrain } from "./terrain.ts";
 export const blockEntityBytes = Object.freeze({ entity: 8 * 1024 ** 2, chunk: 16 * 1024 ** 2 });
 
 export async function encodeChunk(cx: number, cz: number, terrain: FlatTerrain, sections: CompoundTag[],
-    edits: Map<number, string[]>, entities: ReturnType<typeof compoundList>, predicate?: HeightmapPredicate, biome?: string) {
+    edits: Map<number, string[]>, entities: ReturnType<typeof compoundList>, predicate?: HeightmapPredicate, biome?: string,
+    dataVersion: number = JAVA_1201_DATA_VERSION) {
   for (const [section, cells] of edits) sections[section] = encodeSection(section, cells, biome);
   const root: CompoundTag = {
-    DataVersion: new Int32(JAVA_1201_DATA_VERSION), xPos: new Int32(cx), zPos: new Int32(cz), yPos: new Int32(-4),
+    DataVersion: new Int32(dataVersion), xPos: new Int32(cx), zPos: new Int32(cz), yPos: new Int32(-4),
     Status: "minecraft:full", LastUpdate: 0n, InhabitedTime: 0n, isLightOn: false,
     sections, block_entities: entities, fluid_ticks: compoundList(), block_ticks: compoundList(), PostProcessing: [],
     structures: { References: {}, starts: {} },

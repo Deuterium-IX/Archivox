@@ -2,7 +2,7 @@ import {readFile,writeFile,mkdir,rename,stat} from 'node:fs/promises';
 import {basename,dirname,join,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {file} from './map-config.mjs';
-import {discoverClient,scanClient} from './client-catalog.mjs';
+import {discoverClient,scanClient,gameDirectory} from './client-catalog.mjs';
 import {camoMaterials} from './block-states.mjs';
 
 const root=join(dirname(file),'archivox-materials'),cache=join(root,'cache'),settings=join(root,'client.json');
@@ -97,6 +97,10 @@ export function combine(scan,runtime,policy){
 }
 
 let last,pending,icons=new Map();
+export async function currentGameDirectory(){
+  const preferred=(await read(settings).catch(()=>({}))).path;
+  return gameDirectory(await discoverClient(preferred));
+}
 async function resolveScan(options){
   const explicit=Object.hasOwn(options,'clientPath');
   if(explicit&&(typeof options.clientPath!=='string'||options.clientPath.length>1000||/^[\\/]{2}/.test(options.clientPath)))throw Error('请选择本机客户端目录');
