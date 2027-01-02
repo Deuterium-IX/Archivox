@@ -1,3 +1,4 @@
+import {catalog,snapshot,propose,extract} from './terrain.mjs';
 import {createServer} from 'node:http';
 import {readFile,stat} from 'node:fs/promises';
 import {join,extname} from 'node:path';
@@ -30,6 +31,8 @@ async function describe(folder){
 }
 
 export function validate({action,id,dimension,min,max,wish,player}){
+  if(action==='massing'&&typeof wish==='string'&&wish.trim()&&wish.length<=220)return {action,wish:wish.trim()};
+  if(action==='extract')return {action};
   if(action==='status')return {action};
   if(action==='selection' && typeof player==='string'&&/^[A-Za-z0-9_]{1,16}$/.test(player))return {action,player};
   if(['build','undo'].includes(action)&&typeof id==='string'&&/^[a-f0-9-]{36}$/i.test(id))return {action,id};
@@ -68,6 +71,8 @@ async function handle(req,res){
     if(lock&&busy)return send(409,{error:'正在执行另一项任务'});
     if(lock)busy=true;
     try{
+      if(task.action==='extract')return send(200,await extract());
+      if(task.action==='massing')return send(200,await propose(task.wish));
       command??=(await import('../packages/live-agent/web-live.mjs')).command;
       const result=await command(task);
       return send(200,result);
@@ -78,7 +83,13 @@ async function handle(req,res){
     }finally{if(lock)busy=false}
   }
   if(req.method!=='GET'&&req.method!=='HEAD')return send(405,{});
-  if(path==='/catalog')return send(200,{v1:await describe(gallery.v1),v2:await describe(gallery.v2)});
+  if(path==='/catalog')return send(200,{...await catalog(),v1:await describe(gallery.v1),v2:await describe(gallery.v2)});
+  const layer=/^\/(land|estate|draft|roads)\/site\.json$/.exec(path);
+  if(layer)return send(200,await snapshot(layer[1]));
+  if(/^\/(?:before-(?:9|10|11)|after-(?:[0-9]|1[0-3]))\.png$/.test(path)){
+    const png=await readFile(join(home,'../../alpine',path.slice(1)));
+    res.writeHead(200,{'Content-Type':'image/png'});return res.end(png);
+  }
   let file=files.get(path==='/'?'/index.html':path);
   const media=/^\/(v1|v2)\/(site\.json|vienna\.jpg|(?:[a-z0-9-]+|render\/[a-z-]+)\.png|[a-f0-9-]{36}\.schem)$/.exec(path);
   if(media){

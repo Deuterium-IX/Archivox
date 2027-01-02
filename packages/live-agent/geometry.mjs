@@ -1,5 +1,5 @@
 // Declarative, bounded geometry only. Model output never runs as code or game commands.
-import {woods,colors,masonry,detailState,decorationIds} from './block-states.mjs';
+import {woods,colors,masonry,detailState,decorationIds,camoMaterials} from './block-states.mjs';
 const base = 'air stone grass_block dirt coarse_dirt cobblestone mossy_cobblestone smooth_stone ' +
   'stone_bricks mossy_stone_bricks cracked_stone_bricks chiseled_stone_bricks bricks ' +
   'deepslate cobbled_deepslate polished_deepslate deepslate_bricks deepslate_tiles ' +
@@ -23,6 +23,7 @@ export const instructions = [
   '木种及 '+masonry+' 可接 _stairs[facing=north,half=bottom,shape=straight] 或 _slab[type=top]。楼梯 facing 指高端，half 选 top/bottom，shape 选 straight、inner_left、inner_right、outer_left、outer_right。mirror 自动反转朝向与转角。',
   '木种_fence、glass_pane、颜色_stained_glass_pane、iron_bars 按相邻关系明确写连接如 [east=true,west=true]。可用木种_leaves[persistent=true]、chain[axis=y]、lantern 或 soul_lantern，灯笼需下方承托或 [hanging=true] 接上方竖直链条或整块。禁止 waterlogged=true。',
   '仅在确认目标服已安装相应模组时，允许以下无属性装饰块，名称须含前缀：'+decorationIds.join(' ')+'。',
+  '安装对应模组后可用 another_furniture:spruce_chair[facing=north]，木种 oak/spruce/dark_oak，家具 chair/table/bench。FramedBlocks 斜坡 framedblocks:framed_slope[camo=deepslate_tiles,facing=east,half=bottom] 可选 top/bottom；竖面板 framedblocks:framed_panel[camo=stone_bricks,facing=east]。覆面 camo 必填，仅允许 '+camoMaterials.join(' ')+'。禁止 NBT。',
   '每个独立结构须以相邻面连到 y=0 基座，斜角接触不算。不得悬空。展开后 x,z 在 -127..127，y 在 0..127，整体必须放得进实际选区。每组最多 256 条操作，展开最多 4096 条，累计扫描 524288 格，同时最多 98304 个方块。'
 ].join('\n');
 
@@ -34,7 +35,7 @@ function material(value,path,sx,sz) {
   if (typeof value !== 'string' || value.length > 128) fail(path, '需要短材料名');
   const state = value.replace(/^minecraft:/, '');
   if(materials.has(state))return state === 'air' ? null : 'minecraft:' + state;
-  return detailState(value,sx,sz)??fail(path,'不支持材料 '+value+'，请用允许的原版静态方块');
+  return detailState(value,sx,sz)??fail(path,'不支持材料 '+value+'，请用允许的方块和属性');
 }
 
 // Rasterize each diagonal as a face-connected staircase, including in 3D.

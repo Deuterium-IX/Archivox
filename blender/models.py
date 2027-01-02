@@ -13,7 +13,21 @@ SIDES = {
 }
 NORMAL = {k: Vector(u).cross(Vector(v)) for k,(u,v) in SIDES.items()}
 DEFAULT = dict(facing='north', half='bottom', shape='straight', type='bottom', snowy='false',
-               hanging='false', axis='y', north='false', west='false', south='false', east='false')
+               hanging='false', axis='y', north='false', west='false', south='false', east='false',
+               tucked='false',variant='1',horizontal_1='single',leg_1='true',leg_2='true',
+               leg_3='true',leg_4='true',age='0',layers='1',waterlogged='false',moisture='0',honey_level='0',
+               has_pepper='false',big='false',giant='false')
+
+PACKS={
+    'yuushya':'*yuushya-*.jar','mcwpaths':'*mcwpaths-*.jar',
+    'another_furniture':'another_furniture-*.jar','farmersdelight':'FarmersDelight-*.jar',
+    'farm_and_charm':'*farm_and_charm-*.jar','kaleidoscope_tavern':'kaleidoscopetavern-*.jar',
+    'veggiesdelight':'VeggiesDelight-*.jar','patisserie_delights':'patisserie_delights-*.jar',
+    'mekanism':'*Mekanism-*.jar','fruitsdelight':'fruitsdelight-*.jar',
+    'yeastnfeast':'yeastnfeast-*.jar','waystones':'waystones-*.jar',
+    'wilderflowers':'wilderflowers-*.jar','galacticraft':'Galacticraft-*.jar',
+    'kaleidoscope_grilling':'kaleidoscope_grilling-*.jar'
+}
 
 def strip(s):
     return s.removeprefix('minecraft:')
@@ -36,7 +50,7 @@ class Library:
         if mods:
             if not mods.is_dir():
                 raise FileNotFoundError(mods)
-            for ns,pattern in [('yuushya','*yuushya-*.jar'),('mcwpaths','*mcwpaths-*.jar')]:
+            for ns,pattern in PACKS.items():
                 for file in sorted(mods.glob(pattern)):
                     archive=ZipFile(file)
                     if any(p.startswith(f'assets/{ns}/blockstates/') for p in archive.namelist()):
@@ -110,24 +124,57 @@ class Library:
                     cull=tuple(round(x) for x in rot@NORMAL[f['cullface']]) if 'cullface' in f else None
                     yield path,vertices,uv[n:]+uv[:n],cull
 
+    def frame(self,name,props):
+        # FramedBlocks constructs the mesh at runtime. Its blockstate JSON
+        # only references a cube. Facing is the full-height back of a wedge.
+        full=NORMAL[props['facing']]
+        panel=name.endswith('_panel')
+        top=props['half']=='top'
+        for path,verts,uv,cull in self.parts(props['camo'],DEFAULT):
+            normal=Vector(cull)
+            side=next(k for k,n in NORMAL.items() if n==normal)
+            u,v=map(Vector,SIDES[side])
+            pts=[]
+            mapping=[]
+            if not panel and normal.dot(full)==-1:continue
+            moving=(not panel and normal.y==(-1 if top else 1))
+            for point,coord in zip(verts,uv):
+                p=point.copy()
+                if (p-Vector((.5,.5,.5))).dot(full)<0:
+                    if panel:p+=full*.5
+                    else:p.y=float(top)
+                if p in pts:continue
+                pts.append(p)
+                r=p-Vector((.5,.5,.5))
+                mapping.append(coord if moving else (.5+u.dot(r),.5+v.dot(r)))
+            if moving or (panel and normal.dot(full)==-1):cull=None
+            yield path,pts,mapping,cull
+
     @lru_cache(None)
     def geometry(self,state):
         name,_,value=strip(state).partition('[')
         props={**DEFAULT,**dict(pair.split('=',1) for pair in value.rstrip(']').split(',') if pair)}
+        if name.startswith('fruitsdelight:') and 'type=' not in value:props['type']='leaves'
+        if name=='waystones:waystone' and 'half=' not in value:props['half']='lower'
         try:
-            faces=list(self.parts(name,props))
+            if name in ('framedblocks:framed_slope','framedblocks:framed_panel'):
+                faces=list(self.frame(name,props))
+            else:
+                faces=list(self.parts(name,props))
         except KeyError:
             faces=[]
         if not faces:
-            self.fallback.add(state)
             faces=list(self.parts('stone',{}))
             if name in ('water','lava'):
                 faces=[('block/'+name+'_still',*f[1:]) for f in faces]
+            else:self.fallback.add(state)
         return faces
 
 def solid(state):
-    if state.startswith('mcwpaths:'):return False
+    if state.startswith(('mcwpaths:','framedblocks:','another_furniture:')):return False
     name=state.partition('[')[0]
+    if name in ('minecraft:snow','minecraft:fern','minecraft:large_fern','minecraft:short_grass',
+                'minecraft:tall_grass','minecraft:azure_bluet','minecraft:poppy','minecraft:dandelion'):return False
     return not any(s in name for s in ('glass','lantern','chain','_stairs','_slab','leaves','_fence','pane','_wall','water','lava','bars','trapdoor','carpet','flower','torch','iron_bars')) or name.endswith('sea_lantern')
 
 def mesh_data(rows,lib,origin):
@@ -144,6 +191,6 @@ def mesh_data(rows,lib,origin):
             verts,quads,uvs=groups.setdefault(path,([],[],[]))
             i=len(verts)
             verts.extend((x+p.x,-(z+p.z),y+p.y) for p in vertices)
-            quads.append((i,i+1,i+2,i+3))
+            quads.append(tuple(range(i,i+len(vertices))))
             uvs.extend(uv)
     return groups

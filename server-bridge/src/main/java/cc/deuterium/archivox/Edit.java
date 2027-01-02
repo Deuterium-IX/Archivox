@@ -91,6 +91,8 @@ final class Edit {
     private final List<Change> changes = new ArrayList<>();
     private final Set<BlockPos> seen = new HashSet<>();
     private final Map<String, BlockState> palette = new HashMap<>();
+    private final Map<String, ModDetails.Cover> covers = new HashMap<>();
+    private final Map<BlockPos, ModDetails.Cover> frames = new HashMap<>();
     private int checked;
     private int applied;
     private Exception failure;
@@ -198,7 +200,7 @@ final class Edit {
                 throw new IllegalStateException("Missing lantern support at " + change.pos().toShortString());
             }
             applied++;
-            if (!level.setBlock(change.pos(), change.after(), FLAGS) || level.getBlockState(change.pos()) != change.after()) {
+            if (!write(change.pos(), change.after(), change.before(), true)) {
                 throw new IllegalStateException("Write failed at " + change.pos().toShortString());
             }
         }
@@ -214,8 +216,14 @@ final class Edit {
         if (!region.contains(pos)) throw new IllegalArgumentException("Outside selection: " + pos.toShortString());
         protectedBoxes.check(pos);
         if (!seen.add(pos)) throw new IllegalArgumentException("Duplicate position: " + pos.toShortString());
-        BlockState before = palette.computeIfAbsent(row.get(undo ? 4 : 3).getAsString(), this::parse);
-        BlockState after = palette.computeIfAbsent(row.get(undo ? 3 : 4).getAsString(), this::parse);
+        String expected = row.get(3).getAsString(), target = row.get(4).getAsString();
+        if (expected.startsWith("framedblocks:")) throw new IllegalArgumentException("Existing frames are protected");
+        BlockState before = palette.computeIfAbsent(undo ? target : expected, this::parse);
+        BlockState after = palette.computeIfAbsent(undo ? expected : target, this::parse);
+        if (covers.containsKey(target)) {
+            if (!(undo ? after : before).is(Blocks.AIR)) throw new IllegalArgumentException("Frames require air");
+            frames.put(pos, covers.get(target));
+        }
         if (!undo && terrain == null && !before.is(Blocks.AIR)) {
             throw new IllegalArgumentException("Only placement into air is allowed at " + pos.toShortString());
         }
@@ -249,15 +257,19 @@ final class Edit {
     }
 
     private BlockState parse(String name) {
+        if (name.length() > 128) throw new IllegalArgumentException("State too long");
+        boolean furniture = ModDetails.furniture(name);
+        boolean frame = name.startsWith("framedblocks:");
         boolean decoration = DECORATION.contains(name);
-        if (name.length() > 128 || (!decoration && !ALLOWED.matcher(name.split("\\[", 2)[0]).matches())) {
+        if (!decoration && !furniture && !frame && !ALLOWED.matcher(name.split("\\[", 2)[0]).matches()) {
             throw new IllegalArgumentException("Protected or unsupported material: " + name);
         }
         try {
-            StringReader reader = new StringReader(name);
+            StringReader reader = new StringReader(frame ? covers.computeIfAbsent(name, ModDetails::parse).vanillaState() : name);
             BlockState state = BlockStateParser.parseForBlock(level.registryAccess().lookupOrThrow(Registries.BLOCK),
                     reader, false).blockState();
-            if (reader.canRead() || state.hasBlockEntity() || !state.getFluidState().isEmpty()
+            if (reader.canRead() || state.hasBlockEntity() != frame || !state.getFluidState().isEmpty()
+                    || ((furniture || frame) && state.isRandomlyTicking())
                     || (decoration && (!state.getProperties().isEmpty() || state.isRandomlyTicking()))
                     || (state.getBlock() instanceof LeavesBlock && !state.getValue(LeavesBlock.PERSISTENT))) {
                 throw new IllegalArgumentException("Forbidden state: " + name);
@@ -268,9 +280,24 @@ final class Edit {
         }
     }
 
+    private boolean write(BlockPos pos, BlockState next, BlockState previous, boolean forward) {
+        if (!level.setBlock(pos, next, FLAGS)) return false;
+        if (!next.hasBlockEntity()) return level.getBlockState(pos) == next;
+        try {
+            frames.get(pos).apply(level, pos);
+            return true;
+        } catch (RuntimeException ex) {
+            // Nothing else can edit this cell between the two synchronous steps.
+            if (level.getBlockState(pos).is(next.getBlock()) && level.setBlock(pos, previous, FLAGS) && forward) applied--;
+            throw ex;
+        }
+    }
+
     private void checkCurrent(BlockPos pos, BlockState expected) {
         if (!level.hasChunkAt(pos)) throw new IllegalStateException("Chunk unloaded at " + pos.toShortString());
         BlockState actual = level.getBlockState(pos);
+        if (expected.hasBlockEntity() && actual.is(expected.getBlock()) && frames.containsKey(pos)
+                && frames.get(pos).wire().equals(ModDetails.read(level, pos, actual))) return;
         if (actual != expected || actual.hasBlockEntity() || level.getBlockEntity(pos) != null) {
             throw new IllegalStateException("Conflict at " + pos.toShortString() + ": found " + Region.describe(actual));
         }
@@ -304,7 +331,7 @@ final class Edit {
             try {
                 checkCurrent(change.pos(), change.after());
                 if (change.before().isAir()) checkFooting(change.pos());
-                if (!level.setBlock(change.pos(), change.before(), FLAGS)) {
+                if (!write(change.pos(), change.before(), change.after(), false)) {
                     skipped++;
                     ArchivoxBridge.LOG.warn("Rollback {} skipped {}", id, change.pos().toShortString());
                 }

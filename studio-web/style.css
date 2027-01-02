@@ -82,3 +82,10 @@ dialog::backdrop{background:#102d3180}
 [hidden]{display:none!important}
 @media(max-width:1020px){main{grid-template-columns:minmax(0,1fr) 296px}.toolbar{flex-wrap:wrap;gap:6px;padding:8px}.toolbar button{padding:6px}.links span{display:none}aside{padding:14px}}
 @media(max-width:800px){header{height:auto;flex-wrap:wrap;padding:10px 12px 0;gap:6px}nav{order:3;width:100%;justify-content:center}main{display:block;height:auto}section{height:77dvh}aside{overflow:visible}.views{order:5}.toolbar{justify-content:center}.views{margin:0}#caption{left:12px;top:12px}#caption small{display:none}footer{font-size:11px}}
+#mountain{display:grid;gap:10px}
+#mountain button{font-size:13px;padding:8px}
+#mountain p,#mountain h2{margin:0}
+#mountain hr{width:100%;border:0;border-top:1px solid var(--line)}
+#report details{font-size:13px;cursor:pointer}
+#report details p{margin-top:6px}
+#mountain[hidden]{display:none}

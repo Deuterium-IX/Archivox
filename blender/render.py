@@ -16,13 +16,15 @@ parser=argparse.ArgumentParser()
 parser.add_argument('--input',type=Path,required=True)
 parser.add_argument('--jar',type=Path,required=True)
 parser.add_argument('--mods',type=Path)
-parser.add_argument('--preset',choices=['cathedral','cathedral2'],default='cathedral')
+parser.add_argument('--preset',choices=['cathedral','cathedral2','alpine'],default='cathedral')
+parser.add_argument('--angles',type=Path)
 parser.add_argument('--out',type=Path,required=True)
 parser.add_argument('--origin',nargs=3,type=int,default=[0,0,0])
 parser.add_argument('--size',type=int,default=2560)
 parser.add_argument('--samples',type=int,default=32)
 parser.add_argument('--views',nargs='+',default=['cover','nave'])
 parser.add_argument('--cpu',action='store_true')
+parser.add_argument('--gpu-denoise',action='store_true')
 parser.add_argument('--save',action='store_true')
 parser.add_argument('--pose',nargs=7,type=float)
 args=parser.parse_args(sys.argv[sys.argv.index('--')+1:])
@@ -37,6 +39,12 @@ source=args.input.read_bytes()
 site=json.loads(source.decode('utf-8-sig'))
 rows=site['blocks']
 origin=site.get('origin',args.origin)
+alpine=args.preset=='alpine'
+if alpine:
+    from alpine import alpine_poses, edge_fog
+    if not args.angles: parser.error('Provide Minecraft camera list via --angles')
+    angles=json.loads(args.angles.read_text(encoding='utf-8-sig'))
+    bounds=[(min(p[i] for p in rows)-origin[i],max(p[i] for p in rows)+1-origin[i]) for i in (0,2)]
 print('Reading',len(rows),'blocks at',origin,flush=True)
 groups=mesh_data(rows,lib,origin)
 print('Unmodeled materials:',sorted(lib.fallback),flush=True)
@@ -69,6 +77,8 @@ if not args.cpu:
             if any(d.type==typ for d in pref.devices):
                 for d in pref.devices:d.use=d.type==typ
                 scene.cycles.device='GPU'
+                if alpine:scene.cycles.tile_size=1024
+                if args.gpu_denoise and typ=='OPTIX':scene.cycles.denoiser='OPTIX'
                 print('Cycles',typ,flush=True)
                 break
         except TypeError:pass
@@ -121,6 +131,9 @@ def material(path,folder):
     if name in ('gold_block','iron_block','chain'):
         core.inputs['Metallic'].default_value=.65
         core.inputs['Roughness'].default_value=.34
+    if alpine and name=='water_still':
+        core.inputs['Roughness'].default_value=.18
+        core.inputs['Specular IOR Level'].default_value=.85
     if name in ('sea_lantern','glowstone','lantern','soul_lantern','lava_still'):
         link(color,core.inputs['Emission Color'])
         core.inputs['Emission Strength'].default_value=4 if 'lantern' in name else 3
@@ -146,22 +159,27 @@ def material(path,folder):
         link(mix.outputs[0],out.inputs[0])
         core.inputs['Roughness'].default_value=.23
     else:
-        link(tex.outputs['Alpha'],core.inputs['Alpha'])
+        if not (alpine and name=='water_still'):
+            link(tex.outputs['Alpha'],core.inputs['Alpha'])
         link(core.outputs[0],out.inputs[0])
+    if alpine:edge_fog(nt,out,bounds)
     return mat
 
 with tempfile.TemporaryDirectory() as folder:
-    for path,(verts,faces,uv) in groups.items():
+    for path in list(groups):
+        verts,faces,uv=groups[path]
         mesh=bpy.data.meshes.new(path)
         mesh.from_pydata(verts,[],faces)
         mesh.update()
         mesh.uv_layers.new().data.foreach_set('uv',[n for pair in uv for n in pair])
         mesh.materials.append(material(path,folder))
         add(path,mesh)
-print('Meshes',len(groups),'quads',sum(len(q) for _,q,_ in groups.values()),flush=True)
+        groups[path]=(None,len(faces),None)
+        del verts,faces,uv
+print('Meshes',len(groups),'faces',sum(q for _,q,_ in groups.values()),flush=True)
 manifest={'sha256':hashlib.sha256(source).hexdigest(),'origin':origin,
           'preset':args.preset,'assets':{ns:Path(f.filename).name for ns,f in lib.archives.items()},
-          'blender':bpy.app.version_string,'blocks':len(rows),'quads':sum(len(q) for _,q,_ in groups.values()),
+          'blender':bpy.app.version_string,'blocks':len(rows),'quads':sum(q for _,q,_ in groups.values()),
           'textures':sorted(groups),'fallback':sorted(lib.fallback),'samples':args.samples,'views':{}}
 scene['site_sha256']=manifest['sha256']
 del groups
@@ -200,7 +218,7 @@ clouds.inputs[2].default_value=(1.55,1.73,1.9,1)
 link(clouds.outputs[0],nodes['Background'].inputs[0])
 nodes['Background'].inputs['Strength'].default_value=.4
 # Continuous backdrop matching a flat world, just beyond the scanned plot.
-if bpy.data.materials.get('grass_block_top'):
+if not alpine and bpy.data.materials.get('grass_block_top'):
     plane=bpy.data.meshes.new('Flat world horizon')
     plane.from_pydata([(-800,-800,-.015),(800,-800,-.015),(800,800,-.015),(-800,800,-.015)],[],[(0,1,2,3)])
     plane.uv_layers.new().data.foreach_set('uv',[-800,-800,800,-800,800,800,-800,800])
@@ -263,6 +281,24 @@ if args.preset=='cathedral2':
         'transept':((30,3,53),(35,16,76),16),
         'rose':((32.5,18,28),(32.5,23,12),18)
     }
+if alpine:
+    poses=alpine_poses(angles,origin,light)
+    sun.rotation_euler=(V(1,-.83,.62)).to_track_quat('-Z','Y').to_euler()
+    # The exported surface is only a shell. A matte below the lake catches
+    # sky rays through deep undercuts without extending the surveyed area.
+    (x0,x1),(z0,z1)=bounds
+    bottom=60.99-origin[1]
+    floor=bpy.data.meshes.new('Below lake')
+    floor.from_pydata([V(x0,bottom,z0),V(x0,bottom,z1),V(x1,bottom,z1),V(x1,bottom,z0)],[],[(0,1,2,3)])
+    mat=bpy.data.materials.new('Undercut shadow')
+    mat.use_nodes=True
+    shader=mat.node_tree.nodes.get('Principled BSDF')
+    shader.inputs['Base Color'].default_value=(.012,.023,.03,1)
+    shader.inputs['Specular IOR Level'].default_value=0
+    floor.materials.append(mat)
+    add('Survey | below lake matte',floor)
+    manifest['backdrop']='Edge fog, matte below survey at y=60.99, no terrain extension'
+    manifest['faces']=manifest.pop('quads')
 def camera(name,pose):
     pos,target,lens=pose
     data=bpy.data.cameras.new(name)
@@ -280,6 +316,9 @@ for i,view in enumerate(args.views):
     scene.camera=cams[view]
     inside=view in ('rose','nave','altar','loft','transept')
     aspect=1.28 if inside else 1.0
+    if alpine:
+        inside=view in ('hall','dining','inn','throne','chapel','library')
+        aspect=1.40 if inside else 1.0
     dusk=view=='dusk'
     sun.data.energy=.38 if dusk else 5.8
     sun.data.color=(.61,.74,1) if dusk else (1,.78,.52)
@@ -287,10 +326,11 @@ for i,view in enumerate(args.views):
     ramp.color_ramp.elements[0].color=(.67,.56,.77,1) if dusk else (1,1.48,1.85,1)
     ramp.color_ramp.elements[1].color=(.025,.056,.28,1) if dusk else (.09,.27,.64,1)
     clouds.inputs[2].default_value=(.62,.48,.59,1) if dusk else (1.55,1.73,1.9,1)
-    if bpy.data.materials.get('grass_block_top'):
+    if not alpine and bpy.data.materials.get('grass_block_top'):
         scatter.inputs[0].default_value=(.094,.078,.108,1) if dusk else (.4,.59,.74,1)
     scene.view_settings.exposure=1.3 if inside else 1.0 if dusk else -.4
     if args.preset=='cathedral2' and dusk:scene.view_settings.exposure=1.6
+    if alpine:scene.view_settings.exposure=.3 if inside else -.3
     scene.render.resolution_x=args.size
     scene.render.resolution_y=round(args.size/aspect)
     scene.render.filepath=str(args.out/(view+'.png'))

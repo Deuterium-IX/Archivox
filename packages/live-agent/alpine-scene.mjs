@@ -1,0 +1,26 @@
+import {terrain} from './anvil-map.mjs';
+import {readFile,writeFile} from 'node:fs/promises';
+const dir='../alpine/';
+const load=async name=>JSON.parse(await readFile(dir+name+'.json','utf8'));
+const raw=await load('raw'),ground=new Map(raw.columns.map(([x,y,z])=>[x*1000+z,y]));
+const key=([x,y,z])=>x+','+y+','+z;
+const surface=[],occupied=new Map(),flora=new Map();
+const bounds=new Map();
+for(const [k,y] of ground)bounds.set(k,Math.min(y,...[1,-1,1000,-1000].map(d=>ground.get(k+d)??y))-1);
+await terrain('../dx-alpine/lake-pristine/region',-224,-192,256,b=>{
+  const [x,y,z,s]=b,k=x*1000+z;
+  if(y<bounds.get(k))return;
+  occupied.set(key(b),s);
+  if(y>ground.get(k))flora.set(key(b),s);
+  if(y>ground.get(k)&&!/leaves|log|wood|snow$/.test(s))return;
+  surface.push(b);
+});
+console.log('terrain mesh',surface.length,'obstacles',flora.size);
+await writeFile(dir+'natural.json',JSON.stringify(surface));
+if(process.argv.includes('--land'))process.exit(0);
+const {blocks}=await load('plan');
+const proposed=blocks.filter(b=>!occupied.has(key(b)));
+const counts={};
+for(const b of proposed)counts[b[3].split(':')[0]]=(counts[b[3].split(':')[0]]??0)+1;
+console.log('planned',blocks.length,'available',proposed.length,counts);
+await writeFile(dir+'scene.json',JSON.stringify({origin:[0,0,0],min:raw.min,max:raw.max,blocks:surface.concat(proposed)}));

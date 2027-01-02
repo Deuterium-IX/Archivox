@@ -142,8 +142,18 @@ public final class ArchivoxBridge {
     }
 
     private void respond(HttpExchange exchange, int code, Object result) throws IOException {
-        byte[] payload = JSON.toJson(result).getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        // Dense scans can exceed 100 MB. Avoid simultaneously materializing
+        // the complete JSON string and its UTF-8 copy in the server heap.
+        if (result instanceof Map<?,?> data && data.containsKey("blocks")) {
+            exchange.sendResponseHeaders(code, 0);
+            try (var writer = new java.io.BufferedWriter(new java.io.OutputStreamWriter(
+                    exchange.getResponseBody(), StandardCharsets.UTF_8), 65536)) {
+                JSON.toJson(result, writer);
+            }
+            return;
+        }
+        byte[] payload = JSON.toJson(result).getBytes(StandardCharsets.UTF_8);
         exchange.sendResponseHeaders(code, payload.length);
         exchange.getResponseBody().write(payload);
     }
@@ -188,17 +198,20 @@ public final class ArchivoxBridge {
         Object advance(MinecraftServer server, Wishes wishes) throws Exception {
             return switch (path) {
                 case "/poll" -> wishes.poll(server);
-                case "/palette" -> Map.of("installed", Edit.installedDecorations());
+                case "/palette" -> Map.of("installed", Edit.installedDecorations(), "details", ModDetails.installed());
                 case "/reply" -> wishes.reply(server, request);
                 case "/player", "/selection" -> Players.inspect(server, request, path.equals("/selection"));
-                case "/scan" -> {
+                case "/scan", "/surface" -> {
+                    boolean surface = path.equals("/surface");
                     if (scan == null) {
-                        Region area = Region.parse(server, request);
+                        Region area = Region.parse(server, request, surface);
                         protectedBoxes = new ProtectedBoxes(area);
-                        scan = new Region.Scan(area);
+                        scan = new Region.Scan(area, surface);
                     }
                     Object result = scan.advance();
                     if (result == null) yield null;
+                    if (surface) yield Map.of("blocks", ((Map<?,?>)result).get("blocks"),
+                            "obstructions", ((Map<?,?>)result).get("obstructions"), "protectedBoxes", protectedBoxes.describe());
                     yield Map.of("blocks", ((Map<?,?>) result).get("blocks"), "protectedBoxes", protectedBoxes.describe());
                 }
                 case "/build", "/undo", "/validate" -> {

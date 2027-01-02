@@ -35,6 +35,15 @@
   <footer><span id="help">左键旋转 · 右键平移 · 滚轮缩放 · 点击查方块</span><span id="inspect">简化模型 · 完整材质见实拍</span></footer>
 </section>
 <aside>
+  <div id="mountain" hidden>
+    <h2>湖山堡 · 方案室</h2>
+    <button id="extract">重新提取施工前存档地形</button>
+    <div class="row"><button id="land">原地形</button><button id="estate">现有城堡</button><button id="roads">修路预览</button></div>
+    <label>设计要求 · 在原地形上生成或修改草模<textarea id="brief" rows="3" maxlength="200">沿湖布置码头和村镇，山腰设中庭，主堡退到山脊。用缓坡和折返路串联各入口。</textarea></label>
+    <div class="row"><button id="mass" class="primary">模型生成草模</button><button id="draft">查看草模</button></div>
+    <p id="progress" role="status">只读设计。绿色为道路，红色为相邻高差超过一格的位置。草模不会写入游戏。</p>
+    <div id="report"></div><button id="trace" hidden>显示码头至主堡路线</button><hr>
+  </div>
   <div class="row"><h2>实时建筑</h2><small>LIVE BUILD</small></div>
   <p>在游戏里用木斧选区，填写在线玩家名读取范围，也可输入世界坐标。</p>
   <div class="row"><input placeholder="玩家名" aria-label="玩家名" id="player" maxlength="16"><button id="read">读取木斧选区</button></div>

@@ -15,6 +15,13 @@ const slab={type:['bottom','top','double'],waterlogged:dry};
 const axis={axis:['y','x','z']};
 const leaves={distance:['7','6','5','4','3','2','1'],persistent:['true'],waterlogged:dry};
 const lantern={hanging:bool,waterlogged:dry};
+export const camoMaterials = Object.freeze('deepslate_tiles deepslate_bricks stone_bricks quartz_block smooth_quartz spruce_planks dark_oak_planks oak_planks bricks cobblestone polished_deepslate'.split(' '));
+const furniture={facing:stairs.facing};
+const panel={camo:camoMaterials,facing:stairs.facing};
+const slope={...panel,half:stairs.half};
+const modSchemas=new Map([['framedblocks:framed_panel',panel],['framedblocks:framed_slope',slope]]);
+for(const wood of ['oak','spruce','dark_oak'])for(const piece of ['chair','table','bench'])
+  modSchemas.set('another_furniture:'+wood+'_'+piece,furniture);
 const schemas=new Map(Object.entries({
   chain:{...axis,waterlogged:dry},iron_bars:sides,glass_pane:sides,lantern,soul_lantern:lantern,
   quartz_pillar:axis,grass_block:{snowy:bool}
@@ -39,9 +46,9 @@ for(const name of (masonry+' '+woods).split(' ')){
 export function detailState(value,sx=1,sz=1){
   if(typeof value!=='string'||value.length>128)return;
   if(decorationIds.includes(value))return value;
-  const match=/^(?:minecraft:)?([a-z_]+)(?:\[([a-z_0-9=,]+)\])?$/.exec(value);
+  const match=/^(?:minecraft:)?([a-z_]+(?::[a-z_]+)?)(?:\[([a-z_0-9=,]+)\])?$/.exec(value);
   if(!match)return;
-  const [,name,raw]=match,schema=schemas.get(name);
+  const [,name,raw]=match,mod=!value.startsWith('minecraft:')&&modSchemas.get(name),schema=mod||schemas.get(name);
   if(!schema)return;
   const props=new Map();
   for(const item of raw?.split(',')??[]){
@@ -50,6 +57,7 @@ export function detailState(value,sx=1,sz=1){
     props.set(key,v);
   }
   if(schema===leaves&&!props.has('persistent'))return;
+  if(schema.camo&&!props.has('camo'))return;
   const opposite={east:'west',west:'east',north:'south',south:'north'};
   const reflect=k=>((k==='east'||k==='west')?sx:sz)<0?opposite[k]:k;
   const pairs=Object.keys(schema).map(k=>{
@@ -59,7 +67,7 @@ export function detailState(value,sx=1,sz=1){
     if(k==='shape'&&sx*sz<0)v=v.replace(/left|right/,s=>s==='left'?'right':'left');
     return k+'='+v;
   });
-  return 'minecraft:'+name+'['+pairs.join(',')+']';
+  return (mod?'':'minecraft:')+name+'['+pairs.join(',')+']';
 }
 
 export function equalState(a,b){

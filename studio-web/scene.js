@@ -2,6 +2,8 @@ import * as T from 'three';
 import {OrbitControls} from '/orbit.js';
 
 const palette=[
+  [/:water$/,0x397eaa],[/snow|white_concrete/,0xedece7],[/orange_terracotta/,0xc77c44],
+  [/lime_concrete/,0x7dff31],[/red_concrete/,0xff1605],[/framed_slope/,0x353844],
   [/glowstone|lantern|light_block/,0xffce68],[/leaves/,0x50703e],[/grass_block/,0x96a681],
   [/chain|black|deepslate/,0x363945],[/light_blue/,0x56c9f1],[/blue/,0x1b55ce],[/red_/,0xbb2239],
   [/yellow|gold/,0xf8b638],[/purple|magenta/,0xa248c2],[/cyan|green/,0x169c98],
@@ -80,7 +82,15 @@ export function scene(element,onHit,onSelect){
     const dist=2.04*Math.max(sz.y,sz.z*.76,sz.x*.91/Math.min(1,camera.aspect));
     const target=center.clone();
     camera.up.set(0,1,0);
-    if(mode==='inside'){
+    if(model.alpine&&mode!=='top'){
+      target.set(-95,89,-73).sub(offset);
+      camera.position.set(-408,274,-198).sub(offset);
+      if(mode==='front')camera.position.set(-315,123,-73).sub(offset);
+      if(mode==='inside'){
+        camera.position.set(-156,72,-73).sub(offset);
+        target.set(-100,79,-73).sub(offset);
+      }
+    }else if(mode==='inside'){
       const z=low.z+Math.max(1,sz.z*.215);
       camera.position.set(center.x,low.y+3,z);
       target.set(center.x,low.y+5,z+11);
@@ -97,7 +107,18 @@ export function scene(element,onHit,onSelect){
     controls.update();
     draw();
   }
+  let route;
+  function trace(points){
+    if(route){scene.remove(route);route.geometry.dispose();route.material.dispose();route=null}
+    if(points?.length){
+      const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3().fromArray(p).sub(offset).add(new T.Vector3(0,1,0))));
+      route=new T.Mesh(new T.TubeGeometry(curve,points.length*3,.45,6,false),new T.MeshBasicMaterial({color:0xff4400,depthTest:false}));
+      route.renderOrder=5;scene.add(route);
+    }
+    draw();
+  }
   function load(data){
+    trace();
     model=data;
     for(const mesh of meshes){scene.remove(mesh);mesh.dispose()}
     if(grids){scene.remove(grids);grids.dispose()}
@@ -222,5 +243,5 @@ export function scene(element,onHit,onSelect){
     if(outline.visible)selection.set(new T.Vector3().fromArray(region.min).sub(offset).addScalar(-.5),new T.Vector3().fromArray(region.max).sub(offset).addScalar(.5));
     draw();
   }
-  return {load,position,slice,night,mark,select(active){pick=active;drag=null;controls.enabled=!active;canvas.style.cursor=active?'crosshair':'grab';if(active)position('top')}};
+  return {trace,load,position,slice,night,mark,select(active){pick=active;drag=null;controls.enabled=!active;canvas.style.cursor=active?'crosshair':'grab';if(active)position('top')}};
 }

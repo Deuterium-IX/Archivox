@@ -3,7 +3,7 @@ const all=q=>[...document.querySelectorAll(q)];
 const element=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node};
 const format=n=>Number(n).toLocaleString('zh-CN');
 const log=text=>$('log').textContent=text;
-const versions={v2:'新版 · 维也纳还愿教堂',v1:'旧版 · 双塔教堂',live:'待建 · 方案预览',scan:'现场 · 选区快照',record:'施工记录'};
+const versions={land:'湖山堡 · 原地形',estate:'湖山堡 · 已施工',draft:'湖山堡 · 体量与道路',roads:'湖山堡 · 道路返修预览',v2:'新版 · 维也纳还愿教堂',v1:'旧版 · 双塔教堂',live:'待建 · 方案预览',scan:'现场 · 选区快照',record:'施工记录'};
 let scan,record,ready=false;
 const labels={facade:'正立面',nave:'中殿',altar:'祭坛',rose:'玫瑰窗','rose-night':'夜间回望',buttresses:'飞扶壁',dusk:'双塔夜景',cover:'全貌',front:'正面',loft:'高位内景',transept:'横厅',shore:'依景选址',...Object.fromEntries(['东北全景','夜晚正立面','中殿','祭台','横厅','花窗','夜间中殿','高廊'].map((t,i)=>['survey-'+i,'巡拍 · '+t]))};
 let model,meta={},current,scene,night=false,picking=false,pending,built,busy=false,activeTab='view',loadId=0;
@@ -63,7 +63,12 @@ $('height').oninput=slice;
 $('axis').onchange=resetSlice;
 $('full').onclick=()=>{pickMode(false);resetSlice();viewpoint('home')};
 
+const shots='旅店 彩窗礼拜堂 大宴会厅 王座 宴席 藏书回廊 城门 街市 港口 湖畔 山巅 内庭 暮色 夜景'.split(' ');
 function media(){
+  if(['land','estate','draft','roads'].includes(current)){
+    $('angle').replaceChildren(...[9,10,11,8,7,6,0,1,2,3,4,5,12,13].map(i=>new Option(shots[i],i)));
+    compare();return;
+  }
   const old=$('angle').value;
   const names=[...new Set([...(meta.v2?.images||[]),...(meta.v1?.images||[])])];
   $('angle').replaceChildren(...names.map(key=>new Option((key.includes('/')?'Cycles · ':'游戏 · ')+(labels[key.split('/').at(-1)]||key),key)));
@@ -73,6 +78,15 @@ function media(){
 function compare(){
   const key=$('angle').value;
   $('compare').replaceChildren();
+  if(/^\d+$/.test(key)){
+    for(const phase of ([9,10,11].includes(+key)?['before','after']:['after'])){
+      const card=element('article'),link=element('a'),image=element('img');
+      image.alt=phase==='before'?'施工前':'游戏实拍 · 修路前';
+      link.href=image.src='/'+phase+'-'+key+'.png';link.target='_blank';link.rel='noopener';
+      link.append(image);card.append(element('b',image.alt),link);$('compare').append(card);
+    }
+    return;
+  }
   for(const v of ['v1','v2']){
     const card=element('article');
     card.append(element('b',versions[v]));
@@ -131,8 +145,10 @@ async function refresh(){
   const promote=next.v2&&!meta.v2&&current==='v1'&&!busy;
   const reload=next[current]&&meta[current]?.stamp!==next[current].stamp;
   meta=next;
+  $('mountain').hidden=!next.land;
+  for(const id of ['land','estate','draft','roads'])$(id).disabled=!next[id];
   choices();media();
-  if(promote||!current||reload)await load(promote?'v2':current||(next.v2?'v2':'v1'));
+  if(promote||!current||reload)await load(promote?'v2':current||(next.land?'land':next.v2?'v2':'v1'));
   else ratings();
 }
 function buttons(){
@@ -149,7 +165,23 @@ async function load(version){
     const result=({live:pending,scan,record})[version]||await (await fetch('/'+version+'/site.json')).json();
     if(n!==loadId)return;
     if(!Array.isArray(result?.blocks))throw Error('没有可显示的方块');
-    model=result;
+    model=result;media();
+    $('trace').hidden=!result.routes?.keep;
+    let tracing=false;
+    $('trace').textContent='显示码头至主堡路线';
+    $('trace').onclick=()=>{tracing=!tracing;scene.trace(tracing?result.routes.keep:null);$('trace').textContent=tracing?'隐藏路线':'显示码头至主堡路线'};
+    $('report').replaceChildren();
+    if(result.walk){
+      const names={gate:'城门',ship:'船',inn:'旅店',chapel:'礼拜堂',bailey:'中庭',keep:'主堡',throne:'王座'};
+      const blocked=Object.keys(names).filter(k=>!result.walk[k]?.reachable);
+      $('report').append(element('p',blocked.length?'免跳不可达 · '+blocked.map(k=>names[k]).join('、'):'7 个目的地均通过离线免跳检查，尚未在游戏实测。'));
+    }
+    if(version==='draft'){
+      const d=element('details');
+      d.append(element('summary','体量 '+result.report.length+' 栋 · 陡坎 '+result.steep+' 处'));
+      d.append(element('p',String(result.plan.summary)),...result.report.map(t=>element('p',t)));
+      $('report').append(d);
+    }
     const info=meta[version]||result;
     $('schem').hidden=!meta[version]?.id;
     if(!$('schem').hidden)$('schem').href='/'+version+'/'+info.id+'.schem';
@@ -239,6 +271,33 @@ async function run(action){
   finally{busy=false;locked.forEach(i=>i.disabled=false);tab(activeTab);status()}
 }
 for(const [button,action] of Object.entries({read:'selection',scan:'scan',plan:'plan',build:'build',undo:'undo'}))$(button).onclick=()=>run(action);
+for(const id of ['land','estate','draft','roads'])$(id).onclick=()=>{tab('view');load(id)};
+$('extract').onclick=async()=>{
+  $('extract').disabled=true;
+  try{
+    $('progress').textContent='读取施工前存档的 256 × 256 区域…';
+    const data=await command('extract');
+    scan=data;choices();tab('view');await load('scan');
+    $('progress').textContent='原地形已提取并与设计底图核对。下一步可生成草模。';
+  }catch(e){$('progress').textContent=e.message}
+  finally{$('extract').disabled=false}
+};
+$('mass').onclick=async()=>{
+  const wish=$('brief').value.trim();
+  if(!wish)return;
+  $('mass').disabled=true;
+  try{
+    tab('view');
+    if(current!=='land'&&!(current==='scan'&&scan?.alpine))await load('land');
+    if(!ready||!model?.alpine)throw Error('请先载入原地形');
+    $('progress').textContent='模型正在读取地形图和高程，规划道路与建筑体量…';
+    const result=await command('massing',{wish});
+    await refresh();
+    await load('draft');
+    $('progress').textContent='草模已生成 · '+result.steep+' 处陡坎。绿色为道路，红色为高差超过一格的点。仅预览。';
+  }catch(e){$('progress').textContent=e.message}
+  finally{$('mass').disabled=false}
+};
 status();
 try{
   const module=await import('/scene.js');
