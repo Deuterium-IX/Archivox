@@ -113,6 +113,27 @@ public final class CameraMod {
                 return;
             }
             // Fixed fixtures only, enabled solely in the isolated local camera profile.
+            if (action.equals("workstation")) {
+                if (settled!=0 || mc.gameMode==null || !mc.player.isCreative()) return;
+                var pos = new net.minecraft.core.BlockPos(request.get("bx").getAsInt(),
+                    request.get("by").getAsInt(), request.get("bz").getAsInt());
+                if (!mc.level.hasChunkAt(pos) || !mc.player.canInteractWithBlock(pos, 0)) return;
+                var id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(mc.level.getBlockState(pos).getBlock());
+                if (!java.util.Set.of("minecraft:crafting_table","minecraft:loom","minecraft:stonecutter",
+                        "minecraft:smithing_table","minecraft:cartography_table","minecraft:grindstone").contains(id.toString())) {
+                    reply("Not a supported workstation");
+                    return;
+                }
+                if (!mc.player.getMainHandItem().isEmpty() || mc.screen!=null) {
+                    reply("Need empty hand and no open screen");
+                    return;
+                }
+                mc.gameMode.useItemOn(mc.player,net.minecraft.world.InteractionHand.MAIN_HAND,
+                    new net.minecraft.world.phys.BlockHitResult(pos.getCenter().add(0,.5,0),
+                        net.minecraft.core.Direction.UP,pos,false));
+                settled=now;
+                return;
+            }
             if (action.equals("fx-on") || action.equals("fx-off") || action.equals("fx-status")) {
                 mc.getConnection().sendCommand("axanim " + action.substring(3));
                 reply(null);
@@ -208,10 +229,14 @@ public final class CameraMod {
     }
 
     private void frame(RenderFrameEvent.Post event) {
-        if (!"shot".equals(action) || settled==0) return;
+        boolean workstation="workstation".equals(action);
+        if ((!workstation && !"shot".equals(action)) || settled==0) return;
         Minecraft mc=Minecraft.getInstance();
         try {
-            if (mc.screen!=null || mc.getOverlay()!=null || !local(mc) || !ready(mc)) return;
+            if (mc.getOverlay()!=null || mc.player==null || !local(mc)) return;
+            if (workstation) {
+                if (!(mc.screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>)) return;
+            } else if (mc.screen!=null || !ready(mc)) return;
             if (++frames<8 || System.nanoTime()/1_000_000-settled<1500) return;
             if (mc.levelRenderer.countRenderedSections()==0 || !mc.level.isLightUpdateQueueEmpty()) return;
             Path tmp=dir.resolve(id+".tmp.png");
@@ -219,6 +244,10 @@ public final class CameraMod {
                 shot.writeToFile(tmp);
             }
             move(tmp,dir.resolve(id+".png"));
+            if (workstation) {
+                LOG.info("Archivox workstation verified {}",mc.screen.getClass().getSimpleName());
+                mc.player.closeContainer();
+            }
             reply(null);
         } catch (Exception e) {
             fail(e);

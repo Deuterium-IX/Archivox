@@ -24,7 +24,8 @@ for(const wood of ['oak','spruce','dark_oak'])for(const piece of ['chair','table
   modSchemas.set('another_furniture:'+wood+'_'+piece,furniture);
 const schemas=new Map(Object.entries({
   chain:{...axis,waterlogged:dry},iron_bars:sides,glass_pane:sides,lantern,soul_lantern:lantern,
-  quartz_pillar:axis,grass_block:{snowy:bool}
+  quartz_pillar:axis,grass_block:{snowy:bool},
+  stonecutter:furniture,loom:furniture,grindstone:{face:['wall','floor','ceiling'],facing:stairs.facing}
 }));
 export const woods='oak dark_oak spruce birch jungle acacia mangrove cherry';
 export const colors='white light_gray gray black red orange yellow lime green cyan light_blue blue purple magenta pink brown';

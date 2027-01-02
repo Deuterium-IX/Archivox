@@ -49,11 +49,13 @@ final class Edit {
             + "sandstone|red_sandstone|smooth_sandstone|quartz_block|smooth_quartz|quartz_pillar|"
             + "glass|tinted_glass|terracotta|clay|glowstone|sea_lantern|iron_block|gold_block|"
             + "glass_pane|chain|lantern|soul_lantern|iron_bars|bookshelf|"
+            + "crafting_table|cartography_table|smithing_table|loom|stonecutter|grindstone|"
+            + "flower_pot|potted_(?:bamboo|fern|poppy|azure_bluet|pink_tulip|cherry_sapling|oxeye_daisy)|"
             + "(?:stone|stone_brick|mossy_stone_brick|deepslate_tile|deepslate_brick|polished_deepslate|"
             + "cobbled_deepslate|quartz|smooth_quartz|brick|cobblestone|sandstone|smooth_sandstone)_(?:slab|stairs)|"
             + "(?:oak|dark_oak|spruce|birch|jungle|acacia|mangrove|cherry)_(?:log|planks|wood|stairs|slab|fence|leaves)|"
             + "(?:white|light_gray|gray|black|red|orange|yellow|lime|green|cyan|light_blue|blue|"
-            + "purple|magenta|pink|brown)_(?:concrete|wool|terracotta|stained_glass|stained_glass_pane))");
+            + "purple|magenta|pink|brown)_(?:concrete|wool|carpet|terracotta|stained_glass|stained_glass_pane))");
     record Change(BlockPos pos, BlockState before, BlockState after) {}
 
     // Exact ids only. Do not admit arbitrary blocks from a whole mod namespace.
@@ -144,6 +146,7 @@ final class Edit {
     private final Map<String, BlockState> palette = new HashMap<>();
     private final Map<String, ModDetails.Cover> covers = new HashMap<>();
     private final Map<BlockPos, ModDetails.Cover> frames = new HashMap<>();
+    private final List<Change> pendingFences = new ArrayList<>();
     private int checked;
     private int applied;
     private Exception failure;
@@ -249,6 +252,8 @@ final class Edit {
             int end = Math.min(checked + (terrain == null ? 2048 : 512), rows.size());
             for (; checked < end; checked++) validate(rows.get(checked).getAsJsonArray());
             if (checked < rows.size()) return null;
+            // The adjacent covered panel may come later in the journal.
+            for (Change fence : pendingFences) checkCurrent(fence.pos(), fence.before());
             if (terrain != null) terrain.finish();
             orderAndCheckLanterns();
             if (validateOnly) return Map.of("valid", true, "count", changes.size());
@@ -327,7 +332,10 @@ final class Edit {
             throw new IllegalArgumentException("Only placement into air is allowed at " + pos.toShortString());
         }
         if (before == after) throw new IllegalArgumentException("No-op at " + pos.toShortString());
-        checkCurrent(pos, before);
+        if (undo && before.getBlock() instanceof net.minecraft.world.level.block.FenceBlock
+                && level.hasChunkAt(pos) && level.getBlockState(pos) != before) {
+            pendingFences.add(new Change(pos, before, after));
+        } else checkCurrent(pos, before);
         if (terrain != null) terrain.accept(pos,before,after);
         if (after.isAir()) checkFooting(pos);
         changes.add(new Change(pos, before, after));
@@ -392,9 +400,28 @@ final class Edit {
         }
     }
 
+    // Applying a FramedBlocks cover can connect a neighbouring fence despite
+    // UPDATE_KNOWN_SHAPE. Accept only added connections to flush panels in
+    // this very edit. The panel itself must pass its full cover check.
+    private boolean panelConnection(BlockPos pos, BlockState expected, BlockState actual) {
+        if (!(expected.getBlock() instanceof net.minecraft.world.level.block.FenceBlock)
+                || !actual.is(expected.getBlock()) || frames.isEmpty()) return false;
+        for (var side : net.minecraft.world.level.block.PipeBlock.PROPERTY_BY_DIRECTION.entrySet()) {
+            var dir = side.getKey();
+            var key = side.getValue();
+            if (!dir.getAxis().isHorizontal() || expected.getValue(key) || !actual.getValue(key)) continue;
+            var panel = frames.get(pos.relative(dir));
+            if (panel == null || !panel.wire().startsWith("framedblocks:framed_panel[")
+                    || !panel.wire().endsWith(",facing=" + dir.getOpposite() + "]")) return false;
+            expected = expected.setValue(key, true);
+        }
+        return expected == actual;
+    }
+
     private void checkCurrent(BlockPos pos, BlockState expected) {
         if (!level.hasChunkAt(pos)) throw new IllegalStateException("Chunk unloaded at " + pos.toShortString());
         BlockState actual = level.getBlockState(pos);
+        if ((undo || failure != null) && actual != expected && panelConnection(pos, expected, actual)) return;
         if (expected.hasBlockEntity() && actual.is(expected.getBlock()) && frames.containsKey(pos)
                 && frames.get(pos).wire().equals(ModDetails.read(level, pos, actual))) return;
         if (actual != expected || actual.hasBlockEntity() || level.getBlockEntity(pos) != null) {

@@ -32,6 +32,9 @@ export const instructions = [
   '木种_fence、glass_pane、颜色_stained_glass_pane、iron_bars 按相邻关系明确写连接如 [east=true,west=true]。可用木种_leaves[persistent=true]、chain[axis=y]、lantern 或 soul_lantern，灯笼需下方承托或 [hanging=true] 接上方竖直链条或整块。禁止 waterlogged=true。',
   '仅在确认目标服已安装相应模组时，允许以下无属性装饰块，名称须含前缀：'+decorationIds.join(' ')+'。',
   '安装对应模组后可用 another_furniture:spruce_chair[facing=north]，木种 oak/spruce/dark_oak，家具 chair/table/bench。FramedBlocks 斜坡 framedblocks:framed_slope[camo=deepslate_tiles,facing=east,half=bottom] 可选 top/bottom；竖面板 framedblocks:framed_panel[camo=stone_bricks,facing=east]。覆面 camo 必填，仅允许 '+camoMaterials.join(' ')+'。禁止 NBT。',
+  '先确定建筑用途、文化特征、主次空间和参考图中的留白。生活感来自符合场所的活动痕迹，不能擅自改成功能不同的建筑。例如和风神社应保留参道和拜殿的仪式空间，用注连绳、纸垂、格栅等体现细节。把文书工作安排在侧面社务所，不在参道布摊或在拜殿放家居。',
+  '按实际活动查允许的材料，勿为增加模组用量堆放无关设备。按需为工作台、织布机 loom[facing=north]、切石机 stonecutter[facing=north]、砂轮 grindstone[face=floor,facing=north] 等预留操作位和通道。花盆和地毯下要有承托。陈设与交互方块分开说明。',
+  '若允许框架，优先在屋面和转角尝试带覆面的斜坡，下半坡高端为 facing。用竖面板做窗格、薄屏和分隔，保持采光。根据视线和使用需求选择材质，避免用整堵实心方块填满檐口。',
   '每个独立结构须以相邻面连到 y=0 基座，斜角接触不算。不得悬空。展开后 x,z 在 -127..127，y 在 0..127，整体必须放得进实际选区。每组最多 256 条操作，展开最多 4096 条，累计扫描 524288 格，同时最多 98304 个方块。'
 ].join('\n');
 
