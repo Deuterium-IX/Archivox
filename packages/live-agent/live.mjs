@@ -13,7 +13,8 @@ export async function selectionRequest(route,data){
   const {config}=await import('./map-config.mjs');
   const {mapEditHeaders}=await import('./personal-map.mjs');
   const origin='http://127.0.0.1:'+Number(process.env.ARCHIVOX_PORT||18765);
-  return request(route,data,process.env,await mapEditHeaders(await config(),origin));
+  const {headers,animation}=await mapEditHeaders(await config(),origin);
+  return request(route,{...data,animation},process.env,headers);
 }
 
 export async function request(route, data, env = process.env, playerHeaders = {}) {

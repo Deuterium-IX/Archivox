@@ -8,7 +8,12 @@ import {file,scope} from './map-config.mjs';
 const hash=body=>createHash('sha256').update(JSON.stringify(body)).digest('hex');
 const same=(a,b)=>a.dimension===b.dimension&&JSON.stringify([a.min,a.max])===JSON.stringify([b.min,b.max]);
 const validID=id=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id);
+const modes=['fast','dynamic','cinematic'];
 const messages=[
+  [/nothing to undo|nothing to redo|stack top/i,'当前版本没有可执行的历史操作，请刷新施工历史'],
+  [/conflict at|unexpected block|occupied by/i,'现场方块或占用情况已改变，已停止操作，请检查现场'],
+  [/region lease|matching snapshot/i,'请先锁定当前共享快照'],
+  [/history|journal/i,'施工历史已改变或不可用，请重新打开历史'],
   [/lease missing|lease expired/i,'编辑锁已过期，请重新开始编辑'],
   [/region locked|lease required/i,'区域已锁定，请先结束编辑或等待对方释放'],
   [/owner/i,'仅创建者或在线 OP 可编辑和删除'],
@@ -44,7 +49,7 @@ async function api(origin,route,body,token){
   if(token)headers.Authorization='Bearer '+token;
   let r,result;
   try{
-    r=await fetch(origin+'/map/'+route,{method:'POST',redirect:'error',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(90000)});
+    r=await fetch(origin+'/map/'+route,{method:'POST',redirect:'error',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(['undo','redo'].includes(route)?140000:90000)});
     result=await r.json();
   }catch{throw new Problem('暂时无法连接地图服务，请检查服务器和桥接地址')}
   if(!r.ok||result.error){
@@ -63,7 +68,7 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
   let auth,active=null,data,revision,timer,closed=false,task,epoch=0,blocked=false,lastCheck=0;
   let status={paired:false,message:'请先验证游戏身份'};
   const invoke=(route,args={})=>call(origin,route,args,auth.token);
-  let leaseId;
+  let leaseId,animation='dynamic';
   const viewLock=l=>l?{holder:l.holder,mine:!!l.mine,expiresAt:l.expiresAt}:null;
   const managed=item=>({...item,lock:viewLock(item.lock),canManage:!!auth&&(item.canManage===true||item.ownerUuid===auth.uuid)});
   function labels({name,path}){
@@ -72,7 +77,7 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
     return {name:name.trim(),path:path.map(s=>s.trim())};
   }
   async function persist(){
-    await store(profile,{...auth,token:protect(auth.token),activeId:active?.id||null});
+    await store(profile,{...auth,token:protect(auth.token),activeId:active?.id||null,animation});
   }
   function clear(){
     if(!auth||!active)leaseId=null;
@@ -120,7 +125,7 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
   const tick=()=>task??=(update().finally(()=>{task=null}));
   async function loop(){await tick();if(!closed)timer=setTimeout(loop,1250).unref()}
   async function operation(route,body={}){
-    const writing=route!=='library';
+    const writing=!['library','compare','history'].includes(route);
     if(blocked)throw new Problem('正在处理，请稍候');
     if(writing)blocked=true;
     const session=auth;
@@ -147,6 +152,29 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
         const lock=leaseId?viewLock(result):null;
         active={...active,lock};
         status={...status,active,holding:!!leaseId,lock};
+        return {ok:true};
+      }
+      if(['history','compare','animation','undo','redo'].includes(route)){
+        const {id,revision,from,to}=body;
+        if(!active||id!==active.id)throw new Problem('请先从选区库打开对应快照');
+        if(route==='history')return {...await invoke(route,{id}),animation};
+        if(route==='compare'){
+          if(![from,to].every(n=>Number.isSafeInteger(n)&&n>=0)||!validID(revision))throw new Problem('请选择有效版本');
+          return await invoke(route,{id,revision,from,to});
+        }
+        if(!leaseId||!status.lock?.mine)throw new Problem('请先锁定当前共享快照');
+        if(!modes.includes(body.animation))throw new Problem('请选择施工模式');
+        if(route==='animation'){
+          animation=body.animation;
+          await persist();
+          return {ok:true};
+        }
+        if(!validID(revision))throw new Problem('请重新打开施工历史');
+        await invoke('renew',{leaseId});
+        const result=await invoke(route,{id,revision,animation:body.animation});
+        lastCheck=0;
+        void tick();
+        if(result.historyError)throw new Problem('方块已修改，但历史写入失败。请核查服务器日志，切勿重复操作');
         return {ok:true};
       }
       if(route==='library'){
@@ -194,6 +222,7 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
     const a=JSON.parse(await readFile(profile,'utf8'));
     if(!cfg.player||cfg.player.toLowerCase()===a.player.toLowerCase()){
       auth={player:a.player,uuid:a.uuid,token:protect(a.token,true)};
+      if(modes.includes(a.animation))animation=a.animation;
       if(validID(a.activeId))active={id:a.activeId,name:'共享快照',ownerName:'待同步'};
       clear();
     }
@@ -213,5 +242,6 @@ export async function mapEditHeaders(cfg,origin,home=dirname(file)){
   const token=protect(a.token,true);
   const item=await api(origin,'live',{id:a.activeId},token);
   if(!item.lock?.mine||item.id!==a.activeId)throw Error('请先锁定当前共享快照');
-  return {'X-Archivox-Player':'Bearer '+token,'X-Archivox-Snapshot':a.activeId};
+  return {headers:{'X-Archivox-Player':'Bearer '+token,'X-Archivox-Snapshot':a.activeId},
+    animation:modes.includes(a.animation)?a.animation:'dynamic'};
 }

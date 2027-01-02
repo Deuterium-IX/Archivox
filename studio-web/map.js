@@ -16,7 +16,7 @@ function notify(message){
   notice=setTimeout(()=>$('toast').hidden=true,4800);
 }
 async function api(url,data){
-  const options={cache:'no-store',signal:AbortSignal.timeout(data?95000:30000)};
+  const options={cache:'no-store',signal:AbortSignal.timeout(url==='/undo'||url==='/redo'?150000:data?95000:30000)};
   if(data)Object.assign(options,{method:'POST',headers:{'content-type':'application/json','x-archivox':'map'},body:JSON.stringify(data)});
   const response=await fetch(url,options);
   const result=await response.json();
@@ -45,6 +45,12 @@ function visible(loaded){
   }
 }
 function setSource(s){
+  const acquired=s.active&&s.holding&&s.lock?.mine&&(!source?.holding||!source.lock?.mine||source.active?.id!==s.active.id);
+  if(source?.active?.id!==s.active?.id||source?.player!==s.player){
+    historyPanel.close();
+    ledger=null;
+    historyRequest=null;
+  }
   if(source?.holding&&!s.holding)leaseWarning='编辑已结束或已过期。请重新确认范围后开始编辑。';
   if(source?.player!==s.player)leaseWarning='';
   source=s;
@@ -66,15 +72,19 @@ function setSource(s){
   $('unlock').hidden=$('libraryUnlock').hidden=!holding;
   $('lock').hidden=!!holding||!s.active;
   $('save').classList.toggle('primary',!s.active);
+  $('history').hidden=!s.active;
+  $('modeControl').hidden=!mine;
+  if(acquired)loadHistory();
   permissions();
 }
 function permissions(){
   $('lock').disabled=working||!source?.active||!model||model.revision!==source?.revision||!!source.lock;
   $('save').disabled=working||!model;
   $('unlock').disabled=$('libraryUnlock').disabled=working;
+  historyPermissions();
 }
 async function renew(){
-  if(renewing||!source?.active||!source.holding||!source.lock?.mine)return;
+  if(restoring||renewing||!source?.active||!source.holding||!source.lock?.mine)return;
   renewing=true;
   try{
     await api('/renew',{});
@@ -468,4 +478,175 @@ async function library(poll=false){
     if(ticket===generation&&page==='library')timer=setTimeout(()=>library(true),5000);
   }
 }
+const historyPanel=$('historyDialog'),modes={fast:'极速',dynamic:'动态',cinematic:'电影'};
+let historyRequest,ledger,restoring=false,change=null,comparing=false;
+const count=n=>n.toLocaleString('zh-CN');
+const stateName=s=>String(s||'air').replace(/^minecraft:/,'').replace(/^air$/,'空气');
+function editable(){
+  return source?.active&&source.holding&&source.lock?.mine&&source.lock.expiresAt>Date.now();
+}
+function historyPermissions(){
+  const readOnly=!editable(),busy=working||!!historyRequest||comparing;
+  $('history').disabled=working;
+  $('animation').disabled=busy||readOnly||!ledger;
+  $('undo').disabled=busy||readOnly||!ledger?.canUndo;
+  $('redo').disabled=busy||readOnly||!ledger?.canRedo;
+  $('reloadHistory').disabled=busy;
+  $('closeHistory').disabled=restoring;
+  $('confirmChange').disabled=busy||readOnly;
+  $('cancelChange').disabled=restoring;
+  $('fromVersion').disabled=$('toVersion').disabled=busy||!ledger?.entries.length;
+  $('compare').disabled=busy||!ledger||$('fromVersion').value===$('toVersion').value;
+  if(!historyPanel.open)return;
+  const status=restoring?'正在'+change.label+'，请等待服务器完成施工…':
+    historyRequest?'正在加载施工历史…':readOnly?'当前只读 · 开始编辑后可撤销或重做':
+    ledger?'编辑中 · '+modes[ledger.animation]+'施工':'';
+  if($('historyStatus').textContent!==status)text('historyStatus',status);
+}
+function loadHistory(){
+  if(historyRequest)return historyRequest;
+  const id=source.active.id;
+  ledger=change=null;
+  $('historyData').hidden=$('changeBox').hidden=true;
+  text('historyError','');
+  const task=api('/history',{id}).then(data=>{
+    if(historyRequest!==task)return;
+    ledger={...data,animation:Object.hasOwn(modes,data.animation)?data.animation:'dynamic'};
+    $('animation').value=ledger.animation;
+    if(historyPanel.open)renderHistory();
+  }).catch(e=>{
+    if(historyRequest!==task)return;
+    ledger=null;
+    text('historyError',e.message);
+    if(!historyPanel.open)notify(e.message);
+  }).finally(()=>{
+    if(historyRequest===task){historyRequest=null;historyPermissions()}
+  });
+  historyRequest=task;
+  historyPermissions();
+  return task;
+}
+$('history').onclick=()=>{
+  text('historyName',source.active.name);
+  historyPanel.showModal();
+  loadHistory();
+};
+$('reloadHistory').onclick=loadHistory;
+$('closeHistory').onclick=()=>historyPanel.close();
+historyPanel.oncancel=e=>{if(restoring)e.preventDefault()};
+$('animation').onchange=async()=>{
+  if(!editable()||!ledger||working)return;
+  const animation=$('animation').value,id=source.active.id;
+  working=true;permissions();
+  try{
+    await api('/animation',{id,animation});
+    if(id!==source.active?.id)return;
+    ledger.animation=animation;
+    notify('已切换至'+modes[animation]+'施工');
+  }catch(e){$('animation').value=ledger?.animation||'dynamic';notify(e.message)}
+  finally{working=false;permissions()}
+};
+function renderHistory(){
+  const {entries,cursor}=ledger;
+  text('headVersion','当前 V'+cursor+' · 共 '+entries.length+' 次施工');
+  const list=[...entries].sort((a,b)=>b.index-a.index);
+  list.push({index:0,title:'初始状态'});
+  $('versions').replaceChildren(...list.map(item=>{
+    const row=el('div'),info=el('div');
+    row.className='versionRow';
+    if(cursor===item.index)row.setAttribute('aria-current','true');
+    info.append(el('b',item.title));
+    if(item.index)info.append(el('span',[item.actor,stamp(item),modes[item.animation],count(item.count)+' 格'].filter(Boolean).join(' · ')));
+    row.append(el('span','V'+item.index),info,el('span',cursor===item.index?'当前':item.index>cursor?'已撤销':''));
+    return row;
+  }));
+  for(const id of ['fromVersion','toVersion']){
+    $(id).replaceChildren(...list.map(item=>new Option('V'+item.index+' · '+item.title,item.index)));
+  }
+  $('fromVersion').value=String(Math.max(0,cursor-1));
+  $('toVersion').value=String(cursor||(entries.length?1:0));
+  $('historyData').hidden=false;
+  resetComparison();
+}
+function resetComparison(){
+  $('difference').hidden=true;
+  text('compareNote',!ledger.entries.length?'尚无施工记录。首次施工后可在这里比较版本。':
+    $('fromVersion').value===$('toVersion').value?'请选择两个不同版本。':'');
+  historyPermissions();
+}
+$('fromVersion').onchange=$('toVersion').onchange=resetComparison;
+$('compare').onclick=async()=>{
+  const current=ledger,from=Number($('fromVersion').value),to=Number($('toVersion').value);
+  comparing=true;
+  historyPermissions();
+  $('difference').hidden=true;
+  text('compareNote','正在比较方块…');
+  try{
+    const result=await api('/compare',{id:source.active.id,revision:current.revision,from,to});
+    if(ledger!==current)return;
+    const {added,changed,removed,materials,samples}=result;
+    const total=added+changed+removed;
+    text('compareNote','V'+from+' → V'+to+' · 共 '+count(total)+' 处变化'+(samples.length<total?'，下方列出 '+samples.length+' 处坐标':''));
+    const stat=(label,value,style)=>{
+      const node=el('div',label),n=el('b',count(value));
+      n.className=style;node.append(n);return node;
+    };
+    $('totals').replaceChildren(stat('新增',added,'positive'),stat('移除',removed,'negative'),stat('替换',changed,''));
+    const row=(...items)=>{
+      const div=el('div');
+      div.className='changeRow';
+      div.append(...items.map(item=>el('span',item)));
+      return div;
+    };
+    $('materials').replaceChildren(...materials.map(({state,delta})=>{
+      const div=row(stateName(state),(delta>0?'+':'')+count(delta));
+      div.lastChild.className=delta>0?'positive':'negative';
+      return div;
+    }));
+    if(!materials.length)$('materials').append(row('材料总量无变化'));
+    $('coordinates').replaceChildren(...samples.map(([x,y,z,before,after])=>row([x,y,z].join(', '),stateName(before),'→',stateName(after))));
+    if(!samples.length)$('coordinates').append(row('无变动'));
+    $('difference').hidden=false;
+    $('versionLog').open=false;
+  }catch(e){if(ledger===current)text('compareNote',e.message)}
+  finally{comparing=false;historyPermissions()}
+};
+function promptChange(action){
+  if(!editable()||working)return;
+  const undo=action==='undo',label=undo?'撤销':'重做',target=ledger.cursor+(undo?-1:1);
+  const item=ledger.entries.find(e=>e.index===(undo?ledger.cursor:target));
+  if(!item)return;
+  change={action,label,id:source.active.id,revision:ledger.revision,animation:ledger.animation};
+  text('changeTitle',label+'「'+item.title+'」 · V'+ledger.cursor+' → V'+target);
+  text('changeNote','将以'+modes[change.animation]+'模式修改服务器地图上的 '+count(item.count)+' 格，并更新共享快照。');
+  text('confirmChange','确认'+label);
+  $('changeBox').hidden=false;
+  $('cancelChange').focus();
+}
+$('undo').onclick=()=>promptChange('undo');
+$('redo').onclick=()=>promptChange('redo');
+$('cancelChange').onclick=()=>{change=null;$('changeBox').hidden=true};
+$('confirmChange').onclick=async()=>{
+  if(!editable()||working||!change||change.id!==source.active.id)return;
+  const {action,label,...body}=change;
+  working=restoring=true;
+  permissions();
+  text('historyError','');
+  try{
+    const result=await api('/'+action,body);
+    if(result.historyError)throw Error('服务器已修改方块，但未能保存历史记录，请勿重复提交');
+    if(result.ok===false)throw Error(result.error||'服务器未确认施工结果');
+    historyPanel.close();
+    notify('已'+label+'，正在等待快照刷新');
+    await sync();
+  }catch(e){
+    const reason=e.name==='TimeoutError'?'等待超时，服务器可能仍在施工，请勿重复提交':e.message;
+    text('historyError',reason+'。请先更新记录，再核对现场。');
+    if(ledger)ledger.canUndo=ledger.canRedo=false;
+    $('changeBox').hidden=true;
+  }finally{
+    working=restoring=false;
+    permissions();
+  }
+};
 sync();

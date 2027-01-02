@@ -31,9 +31,17 @@
       <div id="lockStatus" class="lockStatus" role="status"></div>
     </div>
     <div class="snapshotActions"><div id="manage" class="controls" hidden></div>
+      <button id="history" hidden><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3v5h5M3 7a7.5 7.5 0 1 1 .3 7M10 6v4l3 2"/></svg>施工历史</button>
       <button id="back" hidden>回到我的实时选区</button>
       <button id="save" disabled>保存并共享</button>
       <button id="lock" class="primary" hidden disabled>与 Agent 编辑此区域</button>
+      <label id="modeControl" hidden>施工方式
+        <select id="animation" disabled>
+          <option value="fast">极速 · 直接放置</option>
+          <option value="dynamic" selected>动态 · 方块落下</option>
+          <option value="cinematic">电影 · 分段慢速</option>
+        </select>
+      </label>
       <button id="unlock" hidden>结束编辑</button>
     </div>
   </section>
@@ -97,6 +105,48 @@
     <p role="alert" class="error"></p>
     <div class="actions"><button type="button" id="cancelManage">取消</button><button class="primary"></button></div>
   </form>
+</dialog>
+<dialog id="historyDialog" aria-labelledby="historyTitle">
+  <div class="panelTop">
+    <div><h2 id="historyTitle">施工历史</h2><div id="historyName"></div></div>
+    <button id="reloadHistory">更新记录</button>
+    <button id="closeHistory" aria-label="关闭施工历史">×</button>
+  </div>
+  <div class="panelBody">
+    <div id="historyStatus" role="status"></div>
+    <p class="historyTip">同一快照的施工记录由所有玩家共享。若现场方块与记录不符，服务器会拒绝撤销或重做。</p>
+    <p id="historyError" class="error" role="alert"></p>
+    <section id="historyData" hidden>
+      <div class="historyActions">
+        <b id="headVersion"></b>
+        <button id="undo">↶ 撤销</button><button id="redo">↷ 重做</button>
+      </div>
+      <div id="changeBox" hidden>
+        <b id="changeTitle"></b>
+        <p id="changeNote"></p>
+        <div class="actions"><button id="cancelChange">取消</button><button class="primary" id="confirmChange"></button></div>
+      </div>
+      <details id="versionLog" open>
+        <summary>版本记录</summary>
+        <div id="versions"></div>
+      </details>
+      <h3>版本对比</h3>
+      <div class="compareLine">
+        <select id="fromVersion" aria-label="起始版本"></select>
+        <span>→</span>
+        <select id="toVersion" aria-label="目标版本"></select>
+        <button id="compare" class="primary">对比</button>
+      </div>
+      <p id="compareNote" role="status"></p>
+      <div id="difference" hidden>
+        <div id="totals"></div>
+        <h3>材料变化</h3>
+        <div id="materials"></div>
+        <h3>方块变动</h3>
+        <div id="coordinates"></div>
+      </div>
+    </section>
+  </div>
 </dialog>
 <div id="toast" hidden role="status"></div>
 </body></html>

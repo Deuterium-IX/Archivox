@@ -103,7 +103,7 @@ public final class ArchivoxBridge {
         try (exchange) {
             String auth = exchange.getRequestHeaders().getFirst("Authorization");
             String path = exchange.getRequestURI().getPath();
-            boolean personal = MapAccess.ROUTES.contains(path);
+            boolean personal = MapAccess.ROUTES.contains(path) || HistoryRequest.ROUTES.contains(path);
             if (personal) exchange.getResponseHeaders().set("Cache-Control", "no-store");
             if (!personal && (auth == null || !MessageDigest.isEqual(expected, auth.getBytes(StandardCharsets.UTF_8)))) {
                 respond(exchange, 401, Map.of("error", "Unauthorized"));
@@ -137,7 +137,8 @@ public final class ArchivoxBridge {
             Job job = new Job(path, request);
             job.playerAuth = exchange.getRequestHeaders().getFirst("X-Archivox-Player");
             job.snapshot = exchange.getRequestHeaders().getFirst("X-Archivox-Snapshot");
-            if (personal) job.personal = maps.new Request(path, request, auth);
+            if (HistoryRequest.ROUTES.contains(path)) job.playerAuth = auth;
+            else if (personal) job.personal = maps.new Request(path, request, auth);
             active = job;
             if (stopping) return;
             try {
@@ -185,12 +186,13 @@ public final class ArchivoxBridge {
     private void tick(ServerTickEvent.Post event) {
         wishes.tick(event.getServer());
         Job job = active;
-        boolean editing = job != null && !job.done.isDone() && (job.path.equals("/build") || job.path.equals("/undo"));
+        boolean editing = job != null && !job.done.isDone() && (job.path.equals("/build") || job.path.equals("/undo") || job.path.equals("/map/undo") || job.path.equals("/map/redo"));
         updates.tick(event.getServer(), editing);
         if (job == null || job.done.isDone()) return;
         try {
             Object result = job.advance(event.getServer(), wishes);
             if (result != null) {
+                if (job.history != null) result = job.history.commit(job.edit,result);
                 job.done.complete(result);
                 if (editing) updates.committed(event.getServer(), job.edit);
             }
@@ -220,6 +222,7 @@ public final class ArchivoxBridge {
         MapAccess.Request personal;
         ProtectedBoxes protectedBoxes;
         Edit edit;
+        HistoryRequest history;
         String playerAuth;
         String snapshot;
 
@@ -231,6 +234,19 @@ public final class ArchivoxBridge {
         Object advance(MinecraftServer server, Wishes wishes) throws Exception {
             if (personal != null) return personal.advance(server);
             return switch (path) {
+                case "/map/history", "/map/compare" -> {
+                    MapAccess.authenticate(server,playerAuth);
+                    yield HistoryRequest.read(server,path,request);
+                }
+                case "/map/undo", "/map/redo" -> {
+                    if (edit == null) {
+                        var actor = MapAccess.authenticate(server,playerAuth);
+                        snapshot = java.util.UUID.fromString(request.get("id").getAsString()).toString();
+                        history = new HistoryRequest(server,actor,snapshot,path.substring(5));
+                        edit = history.replay(server,actor,request);
+                    }
+                    yield edit.advance();
+                }
                 case "/poll" -> wishes.poll(server);
                 case "/palette" -> Map.of("installed", Edit.installedDecorations(), "details", ModDetails.installed());
                 case "/reply" -> wishes.reply(server, request);
@@ -256,6 +272,10 @@ public final class ArchivoxBridge {
                             if (snapshot == null || request.has("job")) throw new IllegalArgumentException("Expected saved selection");
                             actor = MapAccess.authenticate(server, playerAuth);
                             playerAuth = null;
+                            if (!path.equals("/validate")) {
+                                history = new HistoryRequest(server,actor,snapshot,path.substring(1));
+                                if (path.equals("/undo")) history.verifyUndo(request.get("id").getAsString());
+                            }
                         }
                         edit = new Edit(server, request, path, actor, snapshot);
                     }

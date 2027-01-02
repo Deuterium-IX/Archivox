@@ -54,7 +54,7 @@ final class Edit {
             + "(?:oak|dark_oak|spruce|birch|jungle|acacia|mangrove|cherry)_(?:log|planks|wood|stairs|slab|fence|leaves)|"
             + "(?:white|light_gray|gray|black|red|orange|yellow|lime|green|cyan|light_blue|blue|"
             + "purple|magenta|pink|brown)_(?:concrete|wool|terracotta|stained_glass|stained_glass_pane))");
-    private record Change(BlockPos pos, BlockState before, BlockState after) {}
+    record Change(BlockPos pos, BlockState before, BlockState after) {}
 
     // Exact ids only. Do not admit arbitrary blocks from a whole mod namespace.
     private static final Set<String> DECORATION = Set.of(
@@ -100,6 +100,12 @@ final class Edit {
 
     private final UUID mapActor;
     private final String snapshot;
+    private final ConstructionAnimation animation;
+    private boolean journalCreated;
+
+    String animation() { return animation.mode(); }
+    JsonObject historyPlan() { return plan; }
+    String historyId() { return id.toString(); }
 
     Edit(MinecraftServer server, JsonObject request, String route, UUID actor, String snapshot) throws IOException {
         this.mapActor = actor;
@@ -128,6 +134,10 @@ final class Edit {
         terrain = !undo && Wishes.terrainFlag(plan) ? new TerrainGuard(region) : null;
         rows = plan.getAsJsonArray("changes");
         if (rows.isEmpty() || rows.size() > Region.MAX_CHANGES) throw new IllegalArgumentException("Expected 1.." + Region.MAX_CHANGES + " changes");
+        String mode = request.has("animation") ? request.get("animation").getAsString()
+                : snapshot == null ? "fast" : "dynamic";
+        animation = new ConstructionAnimation(level, mode, rows.size(), batch);
+        if (!undo && !validateOnly) plan.addProperty("animation", animation.mode());
     }
 
     // Called from command handlers on the server thread. No HTTP round-trip is needed
@@ -141,6 +151,7 @@ final class Edit {
                 if (!paused) {
                     paused = true;
                     pauseStarted = now;
+                    animation.clear();
                 }
             }
             case "resume" -> {
@@ -188,14 +199,19 @@ final class Edit {
             if (terrain != null) terrain.finish();
             orderAndCheckLanterns();
             if (validateOnly) return Map.of("valid", true, "count", changes.size());
-            // Preserve the caller's construction order, dismantle in the opposite order.
+            // Replay the original staging even when undo uses a different speed.
+            // Terrain columns keep the exact order checked by TerrainGuard.
+            if (plan.has("animation") && !"fast".equals(plan.get("animation").getAsString()) && !Wishes.terrainFlag(plan)) {
+                ConstructionAnimation.stage(changes, undo);
+            }
             if (undo) java.util.Collections.reverse(changes);
             if (!undo) {
                 Files.writeString(journal, ArchivoxBridge.JSON.toJson(plan), StandardOpenOption.CREATE_NEW);
+                journalCreated = true;
             }
             ArchivoxBridge.LOG.info("Archivox {} {} starting ({} changes)", undo ? "undo" : "build", id, changes.size());
         }
-        int end = Math.min(applied + batch, changes.size());
+        int end = animation.advance(applied, changes, undo);
         while (applied < end) {
             Change change = changes.get(applied);
             checkLock(change.pos());
@@ -209,8 +225,9 @@ final class Edit {
             if (!write(change.pos(), change.after(), change.before(), true)) {
                 throw new IllegalStateException("Write failed at " + change.pos().toShortString());
             }
+            animation.committed(change, undo, applied - 1);
         }
-        if (applied < changes.size()) return null;
+        if (applied < changes.size() || !animation.finished()) return null;
         if (undo) Files.move(journal, journal.resolveSibling(id + ".undone.json"));
         ArchivoxBridge.LOG.info("Archivox {} completed", id);
         return Map.of("id", id.toString(), "count", applied);
@@ -343,13 +360,19 @@ final class Edit {
     }
 
     boolean beginRollback(Exception ex) {
-        if (failure != null || applied == 0) return false;
+        animation.clear();
+        if (failure != null) return false;
+        if (applied == 0) {
+            if (journalCreated) rollback(0);
+            return false;
+        }
         failure = ex;
         ArchivoxBridge.LOG.warn("Archivox {} interrupted, reverting {} edits", id, applied, ex);
         return true;
     }
 
     void abort() {
+        animation.clear();
         rollback(Integer.MAX_VALUE);
     }
 
@@ -371,7 +394,7 @@ final class Edit {
         }
         if (applied == 0) {
             ArchivoxBridge.LOG.warn("Archivox {} rollback skipped {} cells", id, skipped);
-            if (!undo && Files.exists(journal)) {
+            if (journalCreated && Files.exists(journal)) {
                 try {
                     Files.move(journal, journal.resolveSibling(id + ".interrupted.json"));
                 } catch (IOException ex) {
