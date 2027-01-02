@@ -63,7 +63,7 @@ function card(t,index,details){
   let lineage='';
   if(parent>=0){
     const delta=score-details[parent].score;
-    lineage=`<p><a href="#v${parent}">上版 ${escape(v.parent)}</a> · 综合分 ${delta>0?'+':''}${points(delta)}</p>`;
+    lineage=`<p><a href="#v${parent}">上版 ${escape(v.parent)}</a>${t.localEdits?' · 局部调整 '+t.localEdits+' 格':''} · 综合分 ${delta>0?'+':''}${points(delta)}</p>`;
   }
   const history=t.history?.length?`<details><summary>历次视觉评审</summary>
     ${t.history.map(h=>`<p><b>评审 ${escape(h.round+1)} · 综合 ${points(h.score)}</b><br>
@@ -81,7 +81,7 @@ function card(t,index,details){
     <div class="heading"><div><b>${index?'备选 '+(index+1):'首选'}${v?' · '+escape(v.id)+' · '+roundName(v.round):''}</b>
     <h2>${escape(design.title)}</h2></div><strong>${points(score)}<small>${v?'综合分':'结构分'}</small></strong></div>
     <figure><a href="${sheetFile??file}"><img alt="${escape(design.title)}模拟预览" src="${sheetFile??file}"></a>
-    <figcaption>${sheetFile?'西北、东北近景 · 西南、东南全景 · <a href="'+file+'">场地斜视图</a>':'点图放大场地斜视图'}</figcaption></figure>
+    <figcaption>${t.photos.length?t.photos.map(p=>'<a href="'+p.path+'">'+escape(p.label)+'</a>').join(' · '):sheetFile?'西北、东北近景 · 西南、东南全景 · <a href="'+file+'">场地斜视图</a>':'点图放大场地斜视图'}</figcaption></figure>
     <aside>${scores}<p><b>施工检查</b><br>${t.count} 格${land}${checks}<br>${repair}</p>
     <details><summary>检查与扣分明细</summary><pre>${escape(JSON.stringify({metrics,deductions,issues},null,2))}</pre></details></aside>
   </article>`;
@@ -109,7 +109,13 @@ export async function report(dir,id,site,{engine,candidates,rejected=[],attempt,
     await writeFile(join(dir,file),svg);
     const sheetFile=visual?id+'.'+visual.id+'.png':undefined;
     if(sheetFile)await writeFile(join(dir,sheetFile),t.sheet);
-    const common={score,preScore,count:changes.length,repairs,native,structuralScore,visual,sheetFile};
+    const photos=[];
+    for(const {metadata,png} of t.frames??[]){
+      const path=id+'.'+visual.id+'.'+(photos.length+1)+'.png';
+      await writeFile(join(dir,path),png);
+      photos.push({...metadata,path});
+    }
+    const common={photos,localEdits:t.localEdits,score,preScore,count:changes.length,repairs,native,structuralScore,visual,sheetFile};
     trials.push({title:design.title,...common});
     details.push({...common,design,metrics,issues,fingerprint,deductions,summary,file,history:t.history});
   }
@@ -124,7 +130,7 @@ export async function report(dir,id,site,{engine,candidates,rejected=[],attempt,
     <p>${escape(attempt)} 轮初始设计${ids.size?' · '+escape(rounds)+' 轮视觉返修':''} · 保留 ${details.length} 案 · 淘汰 ${rejected.length} 案</p>
     ${ids.size?'<p>最终复评按美观度 40%、环境融合 25%、结构 35% 计算综合分。点选版本查看四视图和历次评语。</p>':''}</header>
     <main>${navigation(details)}<section>${details.map(card).join('')}</section></main>
-    <footer><small>按最终分数排序。预览采用模拟方块与近似配色，实际观感随客户端材质和光照而变化。</small>
+    <footer><small>按最终分数排序。${details[0].photos.length?'实拍使用 Minecraft 客户端昼夜画面。':'预览采用模拟方块与近似配色，实际观感随客户端材质和光照而变化。'}</small>
     ${rejected.length?'<details><summary>淘汰记录</summary><pre>'+escape(JSON.stringify(rejected,null,2))+'</pre></details>':''}</footer></html>`;
   await writeFile(reportPath,html);
   return {reportPath,trials,view};

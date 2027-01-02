@@ -79,7 +79,7 @@ export function simulateCandidate(scan,wish,design,{terrain=false,base=new SimWo
     deductions:{...deductions,terrainVolume:earth,siteSlope:slope,skipped,shortfall},fingerprint:digest(changes)};
 }
 
-export async function compete(scan,wish,{call,terrain=false,generate=codexDesign,progress=async()=>{},previous,review}){
+export async function compete(scan,wish,{call,terrain=false,generate=codexDesign,progress=async()=>{},previous,review,capture}){
   const {dimension,min,max}=scan;
   const base=new SimWorld(scan),candidates=[],rejected=[],seen=new Set();
   const prompt=designBrief(scan,wish,previous,terrain)+'\n以上是单个方案的格式。最终必须输出 {"candidates":[方案A,方案B,方案C]}，恰好三个有实质差异的紧凑可施工方案。三者都必须完整满足同一愿望，不能以简化功能来提高分数。房屋标记 habitable:true，地板 y=0，北面最小 z 中点预留两格高入口，用户要求先封闭试验时初稿不留门。可进入房屋务必让地板铺满整个包围盒的 y=0（包括屋檐投影），墙从 y=1 开始，室内 y=1 至 3 留空，shell 要从 y=0 开始以免多铺一层阻塞室内。门内至少留两格进深的通道。每个方案尽量 8–20 个操作，禁止解释。';
@@ -127,10 +127,17 @@ export async function compete(scan,wish,{call,terrain=false,generate=codexDesign
   let rounds=0;
   if(review){
     const {refine}=await import('./vision.mjs');
-    rounds=await refine({scan,wish,terrain,candidates,rejected,review,progress,
-      async simulate(design){
+    rounds=await refine({scan,wish,terrain,candidates,rejected,review,progress,capture,
+      async simulate(design,parent){
         const trial=simulateCandidate(scan,wish,design,{terrain,base});
         if(seen.has(trial.fingerprint))throw Error('新方案重复');
+        if(capture){
+          const cells=t=>new Map(t.changes.map(([x,y,z,,s])=>[[x,y,z].join(),s]));
+          const a=cells(parent),b=cells(trial);
+          const delta=[...new Set([...a.keys(),...b.keys()])].filter(k=>a.get(k)!==b.get(k)).length;
+          if(delta>96)throw Error('局部修改超过 96 格，避免整体平移和改动地形');
+          trial.localEdits=delta;
+        }
         await call('validate',{dimension,min,max,terrain,changes:trial.changes});
         await auditBatch([trial]);
         seen.add(trial.fingerprint);

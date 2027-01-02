@@ -7,7 +7,7 @@ import { compete } from './trials.mjs';
 import { report } from './report.mjs';
 import { isometric } from './isometric.mjs';
 
-export function createWorker({call=request,generate,review=codexDesign,dir=resolve(process.env.ARCHIVOX_HOME||'.archivox-live')}={}) {
+export function createWorker({call=request,generate,review=codexDesign,capture,dir=resolve(process.env.ARCHIVOX_HOME||'.archivox-live')}={}) {
   const live=createAgent(call,dir);
   const users=new Map();
   return async task=>{
@@ -46,7 +46,7 @@ export function createWorker({call=request,generate,review=codexDesign,dir=resol
       state.preview=null;
       const scan={...box,...await call('scan',box)};
       const terrain=task.terrain===true;
-      const competition=await compete(scan,wish,{call,terrain,previous,generate,review,progress:message=>reply(message,{done:false})});
+      const competition=await compete(scan,wish,{call,terrain,previous,generate,review,capture,progress:message=>reply(message,{done:false})});
       const {best,attempt,engine}=competition;
       const {design,score}=best;
       let ghost,site;

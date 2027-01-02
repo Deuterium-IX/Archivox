@@ -1,0 +1,191 @@
+package cc.deuterium.archivox.camera;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.mojang.logging.LogUtils;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import net.minecraft.client.CameraType;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import org.slf4j.Logger;
+
+@Mod(value="archivox_camera", dist=Dist.CLIENT)
+public final class CameraMod {
+    private static final Logger LOG = LogUtils.getLogger();
+    private static final String HOST = "127.0.0.1";
+    private static final int PORT = 25590;
+    private Path dir;
+    private long id, started, settled, nextPoll, nextLog;
+    private String action;
+    private boolean connecting;
+    private JsonObject request;
+    private int frames;
+
+    public CameraMod() {
+        if (!"1".equals(System.getenv("ARCHIVOX_CAMERA"))) return;
+        NeoForge.EVENT_BUS.addListener(this::tick);
+        NeoForge.EVENT_BUS.addListener(this::frame);
+        LOG.info("Archivox Camera enabled for loopback tests");
+    }
+
+    private void poll(Minecraft mc, long now) throws IOException {
+        if (dir == null) {
+            dir = mc.gameDirectory.toPath().resolve("archivox-camera");
+            Files.createDirectories(dir);
+        }
+        if (now < nextPoll) return;
+        nextPoll = now + 100;
+        Path file = dir.resolve("request.json");
+        if (!Files.isRegularFile(file) || Files.size(file)>8192) return;
+        JsonObject data = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        long fresh = data.get("id").getAsLong();
+        if (fresh<=0 || fresh==id) return;
+        id = fresh;
+        request = data;
+        started = now;
+        settled = 0;
+        frames = 0;
+        nextLog = 0;
+        connecting = false;
+        action = data.get("action").getAsString();
+        LOG.info("Archivox Camera {} {}",id,action);
+    }
+
+    private void tick(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        long now = System.nanoTime()/1_000_000;
+        try {
+            poll(mc,now);
+            if (action == null) return;
+            if (action.equals("stop")) {
+                reply(null);
+                mc.stop();
+                return;
+            }
+            if (now-started > (action.equals("connect")?150000:45000)) {
+                reply("Timeout waiting for "+action);
+                return;
+            }
+            if (now>=nextLog) {
+                nextLog=now+5000;
+                LOG.info("Archivox Camera waiting {} screen={} loaded={} overlay={} player={} time={}",
+                    action,mc.screen==null?"none":mc.screen.getClass().getName(),mc.isGameLoadFinished(),
+                    mc.getOverlay()!=null,mc.player==null?"none":mc.player.position(),mc.level==null?-1:mc.level.getDayTime());
+            }
+            if (!mc.isGameLoadFinished() || mc.getOverlay()!=null) return;
+            if (action.equals("connect") && mc.level==null && !connecting) {
+                mc.options.pauseOnLostFocus=false;
+                connecting=true;
+                var data = new ServerData("Archivox",HOST+":"+PORT,ServerData.Type.OTHER);
+                ConnectScreen.startConnecting(new TitleScreen(),mc,new ServerAddress(HOST,PORT),data,false,null);
+                return;
+            }
+            if (mc.player==null || mc.level==null || mc.getConnection()==null) return;
+            if (!local(mc)) {
+                reply("Camera requires local Archivox server");
+                return;
+            }
+            if (action.equals("connect")) {
+                if (mc.level.hasChunkAt(mc.player.blockPosition())) reply(null);
+                return;
+            }
+            if (!action.equals("shot")) {
+                reply("Unsupported camera action");
+                return;
+            }
+            if (!ready(mc)) {
+                settled=0;
+                frames=0;
+                return;
+            }
+            if (mc.screen!=null) mc.setScreen(null);
+            mc.options.hideGui=true;
+            mc.options.setCameraType(CameraType.FIRST_PERSON);
+            mc.player.setYRot(request.get("yaw").getAsFloat());
+            mc.player.setXRot(request.get("pitch").getAsFloat());
+            mc.player.yRotO=mc.player.getYRot();
+            mc.player.xRotO=mc.player.getXRot();
+            if (settled==0) settled=now;
+        } catch (Exception e) {
+            fail(e);
+        }
+    }
+
+    private boolean local(Minecraft mc) {
+        return mc.getConnection()!=null && mc.getConnection().getConnection().getRemoteAddress() instanceof InetSocketAddress remote
+            && remote.getPort()==PORT && remote.getAddress()!=null && HOST.equals(remote.getAddress().getHostAddress());
+    }
+
+    private boolean ready(Minecraft mc) {
+        if (mc.player==null || mc.level==null || !mc.player.isSpectator() || mc.getCameraEntity()!=mc.player) return false;
+        if (!mc.level.hasChunkAt(mc.player.blockPosition())) return false;
+        long time=Math.floorMod(mc.level.getDayTime(),24000L);
+        if ((time>=13000 && time<23000)!=request.get("night").getAsBoolean()) return false;
+        return mc.player.distanceToSqr(request.get("x").getAsDouble(),request.get("y").getAsDouble(),
+            request.get("z").getAsDouble())<=0.04;
+    }
+
+    private void frame(RenderFrameEvent.Post event) {
+        if (!"shot".equals(action) || settled==0) return;
+        Minecraft mc=Minecraft.getInstance();
+        try {
+            if (mc.screen!=null || mc.getOverlay()!=null || !local(mc) || !ready(mc)) return;
+            if (++frames<8 || System.nanoTime()/1_000_000-settled<1500) return;
+            if (mc.levelRenderer.countRenderedSections()==0 || !mc.level.isLightUpdateQueueEmpty()) return;
+            Path tmp=dir.resolve(id+".tmp.png");
+            try (var shot=Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+                shot.writeToFile(tmp);
+            }
+            move(tmp,dir.resolve(id+".png"));
+            reply(null);
+        } catch (Exception e) {
+            fail(e);
+        }
+    }
+
+    private static void move(Path from,Path to) throws IOException {
+        Files.move(from,to,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    private void reply(String error) throws IOException {
+        JsonObject data=new JsonObject();
+        data.addProperty("id",id);
+        data.addProperty("ok",error==null);
+        if (error!=null) data.addProperty("error",error);
+        if (error==null && "shot".equals(action)) {
+            var mc=Minecraft.getInstance();
+            data.addProperty("dayTime",mc.level.getDayTime());
+            data.addProperty("x",mc.player.getX());
+            data.addProperty("y",mc.player.getY());
+            data.addProperty("z",mc.player.getZ());
+            data.addProperty("yaw",mc.player.getYRot());
+            data.addProperty("pitch",mc.player.getXRot());
+        }
+        Path tmp=dir.resolve("response.tmp");
+        Files.writeString(tmp,data.toString());
+        move(tmp,dir.resolve("response.json"));
+        LOG.info("Archivox Camera reply {}",data);
+        action=null;
+    }
+
+    private void fail(Exception e) {
+        LOG.warn("Archivox Camera error",e);
+        if (action!=null) {
+            try { reply(e.getClass().getSimpleName()); }
+            catch (IOException io) { LOG.error("Cannot send camera reply",io); }
+        }
+    }
+}

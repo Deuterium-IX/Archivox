@@ -1,3 +1,5 @@
+> [Minecraft 真实客户端实拍与局部返修](CAMERA.md) · 独立拍摄服支持自动飞行、室内外昼夜画面与真实材质。
+
 # /wish 多视角建筑评审
 
 沿用 [0.4.0 服务端桥接](LIVE.md)。在仓库根目录执行 pnpm install --frozen-lockfile，更新工作进程后运行 pnpm wishes。需要支持 PNG 附件的 Codex CLI 和已登录的多模态模型。本机启动脚本会一起启动测试服和工作进程。
