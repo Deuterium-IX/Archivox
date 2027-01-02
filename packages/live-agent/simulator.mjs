@@ -5,7 +5,7 @@ const AIR='minecraft:air';
 const point=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isSafeInteger);
 const key=(x,y,z)=>x+','+y+','+z;
 const slot=(x,y,z)=>((y&15)<<8)|((z&15)<<4)|(x&15);
-const equalState=(a,b)=>a===b || a.replace(/\[(?:axis=y|snowy=false)\]$/,'')===b.replace(/\[(?:axis=y|snowy=false)\]$/,'');
+import {equalState} from './block-states.mjs';
 const dirs=[[1,0],[-1,0],[0,1],[0,-1]];
 const natural=s=>/^minecraft:(?:grass_block|dirt|coarse_dirt|stone|andesite|granite|deepslate|clay|sandstone)(?:\[|$)/.test(s);
 const earth=s=>/^minecraft:(?:grass_block(?:\[snowy=false\])?|dirt|stone)$/.test(s);

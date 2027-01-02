@@ -1,11 +1,10 @@
 // Declarative, bounded geometry only. Model output never runs as code or game commands.
+import {woods,colors,masonry,detailState} from './block-states.mjs';
 const base = 'air stone grass_block dirt coarse_dirt cobblestone mossy_cobblestone smooth_stone ' +
   'stone_bricks mossy_stone_bricks cracked_stone_bricks chiseled_stone_bricks bricks ' +
   'deepslate cobbled_deepslate polished_deepslate deepslate_bricks deepslate_tiles ' +
   'sandstone red_sandstone smooth_sandstone quartz_block smooth_quartz quartz_pillar ' +
-  'glass tinted_glass terracotta clay glowstone sea_lantern iron_block gold_block';
-const woods = 'oak dark_oak spruce birch jungle acacia mangrove cherry';
-const colors = 'white light_gray gray black red orange yellow lime green cyan light_blue blue purple magenta pink brown';
+  'glass tinted_glass terracotta clay glowstone sea_lantern iron_block gold_block bookshelf';
 const materials = new Set(base.split(' '));
 for (const [prefixes, suffixes] of [[woods, 'log planks wood'], [colors, 'concrete wool terracotta stained_glass']]) {
   for (const prefix of prefixes.split(' ')) for (const suffix of suffixes.split(' ')) {
@@ -18,8 +17,11 @@ export const instructions = [
   '每个绘制操作是 [类型,材料,x1,y1,z1,x2,y2,z2]，局部 XYZ 整数坐标含两端，X 向东，Z 向南，Y 向上。后画覆盖先画，air 只挖本设计。',
   'box 实心长方体（两端相同即单格），shell 仅画长方体六个外表面，line 六面连续线段。',
   'ellipse 实心椭圆柱，ring 空心椭圆筒，均以 XZ 包围框确定底面，从最小 Y 到最大 Y。arch 竖直半椭圆拱，X 或 Z 必须固定，另一方向跨度至少 3 格，最低 Y 为拱脚，最高 Y 为拱顶。',
+  'pointed 与 arch 相同但生成哥特尖拱。gableX、gableZ 在包围盒内画双坡屋面，后缀表示屋脊延伸方向，最低 Y 为两边屋檐，最高 Y 为屋脊，横跨至少 3 格。用整块材料，另加楼梯或半砖收边。',
   '["repeat",次数,dx,dy,dz,[子操作...]] 含原件，按位移重复 1~64 次。["mirror","x"或"z",对称轴整数坐标,[子操作...]] 画原件和镜像。嵌套最多 4 层。',
   '允许的材料：' + base + '。木种 ' + woods + ' 可接 _log/_planks/_wood。颜色 ' + colors + ' 可接 _concrete/_wool/_terracotta/_stained_glass。原木、木头、quartz_pillar 可选 [axis=x]、[axis=y] 或 [axis=z]。',
+  '木种及 '+masonry+' 可接 _stairs[facing=north,half=bottom,shape=straight] 或 _slab[type=top]。楼梯 facing 指高端，half 选 top/bottom，shape 选 straight、inner_left、inner_right、outer_left、outer_right。mirror 自动反转朝向与转角。',
+  '木种_fence、glass_pane、颜色_stained_glass_pane、iron_bars 按相邻关系明确写连接如 [east=true,west=true]。可用木种_leaves[persistent=true]、chain[axis=y]、lantern 或 soul_lantern，灯笼需下方承托或 [hanging=true] 接上方竖直链条或整块。禁止 waterlogged=true。',
   '每个独立结构须以相邻面连到 y=0 基座，斜角接触不算。不得悬空。展开后 x,z 在 -127..127，y 在 0..127，整体必须放得进实际选区。每组最多 256 条操作，展开最多 4096 条，累计扫描 524288 格，同时最多 32768 个方块。'
 ].join('\n');
 
@@ -27,14 +29,11 @@ function fail(path, reason) {
   throw new Error(path + '：' + reason);
 }
 
-function material(value, path) {
-  if (typeof value !== 'string' || value.length > 64) fail(path, '需要短材料名');
+function material(value,path,sx,sz) {
+  if (typeof value !== 'string' || value.length > 128) fail(path, '需要短材料名');
   const state = value.replace(/^minecraft:/, '');
-  const name = state.replace(/\[axis=[xyz]\]$/, '');
-  if (!materials.has(name) || (name !== state && !/(?:_log|_wood|^quartz_pillar)$/.test(name))) {
-    fail(path, '不支持材料 ' + value + '，请用允许的原版静态方块');
-  }
-  return state === 'air' ? null : 'minecraft:' + state;
+  if(materials.has(state))return state === 'air' ? null : 'minecraft:' + state;
+  return detailState(value,sx,sz)??fail(path,'不支持材料 '+value+'，请用允许的原版静态方块');
 }
 
 // Rasterize each diagonal as a face-connected staircase, including in 3D.
@@ -54,7 +53,7 @@ function line(start, end, emit) {
   }
 }
 
-function arch(x,y,z,X,Y,Z,emit,path) {
+function arch(x,y,z,X,Y,Z,emit,path,pointed) {
   const width = X-x + Z-z;
   if ((X !== x && Z !== z) || width < 2 || y === Y) {
     fail(path, 'arch 要求 X 或 Z 固定，宽至少 3 格，高至少 2 格');
@@ -64,7 +63,8 @@ function arch(x,y,z,X,Y,Z,emit,path) {
   for (const right of [false,true]) {
     let prev = point(right ? width : 0, y);
     for (let i=1; i<=middle; i++) {
-      const rise = Math.round((Y-y)*Math.sqrt(1-(1-i/middle)**2));
+      const t=i/middle;
+      const rise = Math.round((Y-y)*Math.sqrt(pointed ? t*(4-t)/3 : t*(2-t)));
       const next = point(right ? width-i : i, y+rise);
       line(prev,next,emit);
       prev = next;
@@ -76,10 +76,23 @@ function arch(x,y,z,X,Y,Z,emit,path) {
 function draw(type,a,b,emit,charge,path) {
   const [x,y,z] = a.map((n,i)=>Math.min(n,b[i]));
   const [X,Y,Z] = a.map((n,i)=>Math.max(n,b[i]));
-  if (type === 'line' || type === 'arch') {
+  if (type === 'gableX' || type === 'gableZ') {
+    const alongX = type === 'gableX';
+    const span = alongX ? Z-z : X-x, length = alongX ? X-x : Z-z;
+    if (span<2 || Y===y) fail(path,'双坡屋顶横跨至少 3 格，高至少 2 格');
+    charge((length+1)*(span+2*(Y-y)+2));
+    for(let i=0;i<=length;i++){
+      const p=(u,v)=>alongX?[x+i,v,z+u]:[x+u,v,z+i];
+      for(const start of [0,span]){
+        line(p(start,y),p(start ? Math.ceil(span/2) : Math.floor(span/2),Y),emit);
+      }
+    }
+    return;
+  }
+  if (type === 'line' || type === 'arch' || type === 'pointed') {
     charge(X-x + (Y-y)*2 + Z-z + 2);
     if (type === 'line') line(a,b,emit);
-    else arch(x,y,z,X,Y,Z,emit,path);
+    else arch(x,y,z,X,Y,Z,emit,path,type==='pointed');
     return;
   }
   if (!['box','shell','ellipse','ring'].includes(type)) fail(path, '未知几何操作');
@@ -153,7 +166,7 @@ export function compileDesign(design) {
         visit(op[3],at+'[3]',depth+1,dx,dz,tx+(sx-dx)*op[2],ty,tz+(sz-dz)*op[2]);
       } else {
         if (op.length!==8 || !op.slice(2).every(bounded)) fail(at, '需要 [类型,材料,x1,y1,z1,x2,y2,z2]，整数坐标绝对值不超过 127');
-        const state = material(op[1],at);
+        const state = material(op[1],at,sx,sz);
         const point = i => [sx*op[i]+tx,op[i+1]+ty,sz*op[i+2]+tz];
         const a = point(2), b = point(5);
         if (![...a,...b].every(bounded) || a[1]<0 || b[1]<0) fail(at, '展开后坐标超界，x,z=-127..127，y=0..127');

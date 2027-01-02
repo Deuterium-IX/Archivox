@@ -44,7 +44,7 @@ if ((Get-Content -Raw -LiteralPath $marker).Trim() -ne 'AxCamera') {
     Set-Content -LiteralPath "$client/config/borderlesswindow-client.toml" -Value 'enabled = false'
     $packs = Get-Content -LiteralPath "$pack/options.txt" | Where-Object {$_ -like 'resourcePacks:*'}
     Set-Content -LiteralPath "$client/options.txt" -Value @(
-        'version:3955','fullscreen:false','lang:zh_cn','renderDistance:5','simulationDistance:5',
+        'version:3955','fullscreen:false','lang:zh_cn','renderDistance:11','simulationDistance:5',
         'guiScale:2','maxFps:45','enableVsync:false','pauseOnLostFocus:false','soundCategory_master:0.0',
         'onboardAccessibility:false','tutorialStep:none','skipMultiplayerWarning:true','gamma:0.5',$packs
     )

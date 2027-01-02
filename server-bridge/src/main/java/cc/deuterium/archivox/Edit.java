@@ -20,6 +20,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -27,6 +28,9 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LanternBlock;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.SupportType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.LevelResource;
 
@@ -42,9 +46,12 @@ final class Edit {
             + "deepslate|cobbled_deepslate|polished_deepslate|deepslate_bricks|deepslate_tiles|"
             + "sandstone|red_sandstone|smooth_sandstone|quartz_block|smooth_quartz|quartz_pillar|"
             + "glass|tinted_glass|terracotta|clay|glowstone|sea_lantern|iron_block|gold_block|"
-            + "(?:oak|dark_oak|spruce|birch|jungle|acacia|mangrove|cherry)_(?:log|planks|wood)|"
+            + "glass_pane|chain|lantern|soul_lantern|iron_bars|bookshelf|"
+            + "(?:stone|stone_brick|mossy_stone_brick|deepslate_tile|deepslate_brick|polished_deepslate|"
+            + "cobbled_deepslate|quartz|smooth_quartz|brick|cobblestone|sandstone|smooth_sandstone)_(?:slab|stairs)|"
+            + "(?:oak|dark_oak|spruce|birch|jungle|acacia|mangrove|cherry)_(?:log|planks|wood|stairs|slab|fence|leaves)|"
             + "(?:white|light_gray|gray|black|red|orange|yellow|lime|green|cyan|light_blue|blue|"
-            + "purple|magenta|pink|brown)_(?:concrete|wool|terracotta|stained_glass))");
+            + "purple|magenta|pink|brown)_(?:concrete|wool|terracotta|stained_glass|stained_glass_pane))");
     private record Change(BlockPos pos, BlockState before, BlockState after) {}
 
     private final UUID id;
@@ -155,6 +162,7 @@ final class Edit {
             for (; checked < end; checked++) validate(rows.get(checked).getAsJsonArray());
             if (checked < rows.size()) return null;
             if (terrain != null) terrain.finish();
+            orderAndCheckLanterns();
             if (validateOnly) return Map.of("valid", true, "count", changes.size());
             // Preserve the caller's construction order, dismantle in the opposite order.
             if (undo) java.util.Collections.reverse(changes);
@@ -169,6 +177,9 @@ final class Edit {
             checkCurrent(change.pos(), change.before());
             if (terrain != null) terrain.beforeWrite(change.pos());
             if (change.after().isAir()) checkFooting(change.pos());
+            if (change.after().getBlock() instanceof LanternBlock && !change.after().canSurvive(level,change.pos())) {
+                throw new IllegalStateException("Missing lantern support at " + change.pos().toShortString());
+            }
             applied++;
             if (!level.setBlock(change.pos(), change.after(), FLAGS) || level.getBlockState(change.pos()) != change.after()) {
                 throw new IllegalStateException("Write failed at " + change.pos().toShortString());
@@ -198,6 +209,28 @@ final class Edit {
         changes.add(new Change(pos, before, after));
     }
 
+    // Validate the final arrangement, including support added later in the same batch.
+    // Use the same order on both passes so undo removes fragile parts first.
+    private void orderAndCheckLanterns() {
+        if (changes.stream().noneMatch(c -> (undo ? c.before() : c.after()).getBlock() instanceof LanternBlock)) return;
+        if (!undo) {
+            var planned = new HashMap<BlockPos, BlockState>();
+            for (Change c : changes) planned.put(c.pos(),c.after());
+            for (Change c : changes) {
+                if (!(c.after().getBlock() instanceof LanternBlock)) continue;
+                boolean hanging = c.after().getValue(LanternBlock.HANGING);
+                BlockPos support = hanging ? c.pos().above() : c.pos().below();
+                BlockState block = planned.get(support);
+                if (block == null) block = level.getBlockState(support);
+                if (!block.isFaceSturdy(level,support,hanging ? Direction.DOWN : Direction.UP,SupportType.CENTER)) {
+                    throw new IllegalArgumentException("Missing lantern support at " + c.pos().toShortString());
+                }
+            }
+        }
+        changes.sort(java.util.Comparator.comparing(c ->
+                (undo ? c.before() : c.after()).getBlock() instanceof LanternBlock));
+    }
+
     private BlockState parse(String name) {
         if (name.length() > 128 || !ALLOWED.matcher(name.split("\\[", 2)[0]).matches()) {
             throw new IllegalArgumentException("Protected or unsupported material: " + name);
@@ -206,7 +239,10 @@ final class Edit {
             StringReader reader = new StringReader(name);
             BlockState state = BlockStateParser.parseForBlock(level.registryAccess().lookupOrThrow(Registries.BLOCK),
                     reader, false).blockState();
-            if (reader.canRead() || state.hasBlockEntity()) throw new IllegalArgumentException("Forbidden state: " + name);
+            if (reader.canRead() || state.hasBlockEntity() || !state.getFluidState().isEmpty()
+                    || (state.getBlock() instanceof LeavesBlock && !state.getValue(LeavesBlock.PERSISTENT))) {
+                throw new IllegalArgumentException("Forbidden state: " + name);
+            }
             return state;
         } catch (CommandSyntaxException ex) {
             throw new IllegalArgumentException("Invalid block state: " + name);

@@ -191,6 +191,9 @@ final class Wishes {
         ServerPlayer p = source.getPlayer();
         if (p == null) {
             if (selected) throw new IllegalArgumentException("WorldEdit 选区需要在线玩家。");
+            if ("1".equals(System.getenv("ARCHIVOX_CATHEDRAL"))) {
+                return box("minecraft:overworld", new int[]{0,-61,0}, new int[]{79,26,95});
+            }
             return box("minecraft:overworld", new int[]{0,terrain ? -64 : -61,0}, new int[]{31,-25,31});
         }
         if (selected) {

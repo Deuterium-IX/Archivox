@@ -10,13 +10,20 @@ export async function camera(dir,action,pose={},timeout=55000){
   const id=Date.now();
   const file=join(dir,'request.json');
   await writeFile(file+'.tmp',JSON.stringify({...pose,action,id}));
-  await rename(file+'.tmp',file);
+  // On Windows the renderer can briefly hold the mailbox open while polling it.
+  for(let attempt=0;;attempt++){
+    try{await rename(file+'.tmp',file);break}
+    catch(e){
+      if(!['EPERM','EBUSY','EACCES'].includes(e.code)||attempt>=20)throw e;
+      await wait(30+attempt*5);
+    }
+  }
   const end=Date.now()+timeout;
   while(Date.now()<end){
     await wait(200);
     let result;
     try{result=JSON.parse(await readFile(join(dir,'response.json'),'utf8'))}
-    catch(e){if(e.code==='ENOENT')continue;throw e}
+    catch(e){if(['ENOENT','EPERM','EBUSY','EACCES'].includes(e.code))continue;throw e}
     if(result.id!==id)continue;
     if(!result.ok)throw Error('Minecraft camera: '+result.error);
     if(action!=='shot')return result;
@@ -63,10 +70,10 @@ export async function temporaryBuild({scan,trial,call,terrain},take){
   }
 }
 
-export function captureStudio({dir,send,request,terrain}){
+export function captureStudio({dir,send,request,terrain,route=flight}){
   let previous;
   return async(scan,trial)=>{
-    const poses=flight(scan,trial);
+    const poses=route(scan,trial);
     return temporaryBuild({scan,trial,call:request,terrain},async()=>{
       const frames=[];
       for(const pose of poses){

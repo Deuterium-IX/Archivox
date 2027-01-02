@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {compileDesign, instructions} from './geometry.mjs';
 import {plan} from './planner.mjs';
+import {equalState} from './block-states.mjs';
 
 const compile = (...ops) => compileDesign({ops}).blocks;
 const box = (x,y,z,X=x,Y=y,Z=z,state='stone') => ['box',state,x,y,z,X,Y,Z];
@@ -32,6 +33,41 @@ test('Nested mirror and repeat preserve local coordinates and log orientation',(
   assert.equal(blocks.length,12);
   assert.deepEqual(blocks.filter(b=>b[1]===0).map(b=>b[2]),[2,4,6,0,-2,-4]);
   assert(blocks.every(b=>b[3]==='minecraft:oak_log[axis=x]'));
+});
+
+test('Stairs and connected panes mirror orientation, handedness and each face',()=>{
+  const blocks=compile(['mirror','x',0,[['mirror','z',0,[
+    box(1,0,1,1,0,1,'deepslate_tile_stairs[shape=outer_right,half=top,facing=east]'),
+    box(1,1,1,1,1,1,'light_blue_stained_glass_pane[east=true,north=true]')
+  ]]]]);
+  const at=(x,y,z)=>blocks.find(b=>b[0]===x&&b[1]===y&&b[2]===z)[3];
+  assert.equal(at(-1,0,1),'minecraft:deepslate_tile_stairs[facing=west,half=top,shape=outer_left,waterlogged=false]');
+  assert.match(at(-1,0,-1),/facing=west,half=top,shape=outer_right/);
+  assert.match(at(1,0,-1),/facing=east,half=top,shape=outer_left/);
+  assert.equal(at(-1,1,-1),'minecraft:light_blue_stained_glass_pane[east=false,north=false,south=true,waterlogged=false,west=true]');
+});
+
+test('Decoration readback allows omitted defaults but detects actual direction changes',()=>{
+  for(const state of ['oak_fence[west=true]','soul_lantern[hanging=true]','lantern','iron_bars[north=true]',
+    'quartz_slab[type=top]','stone_brick_stairs[facing=west]','chain','birch_leaves[persistent=true]',
+    'deepslate_brick_slab','spruce_stairs','glass_pane','bookshelf']){
+    const full=compile(box(0,0,0,0,0,0,state))[0][3];
+    assert(equalState('minecraft:'+state,full),full);
+    assert(!full.includes('waterlogged=true'));
+  }
+  assert(!equalState('minecraft:oak_stairs','minecraft:oak_stairs[facing=east]'));
+  assert(!equalState('minecraft:oak_leaves','minecraft:oak_leaves[persistent=true]'));
+  assert(!equalState('some_mod:block','some_mod:block[axis=y]'));
+});
+
+test('Illegal, fluid, temporary and duplicate properties are rejected',()=>{
+  for(const value of ['spruce_fence[west=true,west=false]','oak_stairs[half=left]',
+    'birch_leaves','oak_leaves[persistent=false]','chain[axis=z,waterlogged=true]',
+    'quartz_slab[type=top,waterlogged=true]','oak_stairs[facing=south,shape=inner]',
+    'glass_pane[east=1]','iron_bars[constructor=a]','chain[axis=x=]','lantern[lit=true]',
+    'chiseled_bookshelf','minecraft:chest[facing=north]','sand','gravel','stone_slab[]']){
+    assert.throws(()=>compile(box(0,0,0,0,0,0,value)),/不支持材料/);
+  }
 });
 
 test('Line, vertical arches, ellipses and rings connect by faces without accidental floating parts',()=>{
@@ -74,4 +110,16 @@ test('Reject malformed or unbounded model input and non-whitelisted states',()=>
   const repeat=op=>['repeat',64,0,0,0,[op]];
   assert.throws(()=>compile(repeat(repeat(box(0,0,0)))),/操作数/);
   assert.throws(()=>compile(repeat(repeat(repeat(repeat(repeat(box(0,0,0))))))),/嵌套/);
+});
+
+test('Pointed arches rise more sharply at the crown and gables join both eaves',()=>{
+  const arch=compile(['pointed','stone',0,0,0,8,9,0]);
+  assert.ok(has(arch,4,9,0)&&has(arch,0,0,0)&&has(arch,8,0,0));
+  for(const axis of ['X','Z']){
+    const roof=compile(['gable'+axis,'bricks',7,4,7,0,0,0]);
+    for(let i=0;i<8;i++)for(const u of [0,3,4,7]){
+      assert.ok(has(roof,axis==='X'?i:u,u===0||u===7?0:4,axis==='X'?u:i));
+    }
+  }
+  assert.throws(()=>compile(['gableZ','stone',0,0,0,1,3,6]),/横跨/);
 });

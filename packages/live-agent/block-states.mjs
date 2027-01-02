@@ -1,0 +1,62 @@
+// 1.21.1 state domains. First values are Java defaults except leaves must be
+// explicitly persistent and fluid states are never admitted.
+const bool=['false','true'],dry=['false'];
+const sides={east:bool,north:bool,south:bool,waterlogged:dry,west:bool};
+const stairs={facing:['north','east','south','west'],half:['bottom','top'],
+  shape:['straight','inner_left','inner_right','outer_left','outer_right'],waterlogged:dry};
+const slab={type:['bottom','top','double'],waterlogged:dry};
+const axis={axis:['y','x','z']};
+const leaves={distance:['7','6','5','4','3','2','1'],persistent:['true'],waterlogged:dry};
+const lantern={hanging:bool,waterlogged:dry};
+const schemas=new Map(Object.entries({
+  chain:{...axis,waterlogged:dry},iron_bars:sides,glass_pane:sides,lantern,soul_lantern:lantern,
+  quartz_pillar:axis,grass_block:{snowy:bool}
+}));
+export const woods='oak dark_oak spruce birch jungle acacia mangrove cherry';
+export const colors='white light_gray gray black red orange yellow lime green cyan light_blue blue purple magenta pink brown';
+export const masonry='stone stone_brick mossy_stone_brick deepslate_tile deepslate_brick polished_deepslate cobbled_deepslate quartz smooth_quartz brick cobblestone sandstone smooth_sandstone';
+for(const wood of woods.split(' ')){
+  schemas.set(wood+'_leaves',leaves);
+  schemas.set(wood+'_fence',sides);
+  schemas.set(wood+'_log',axis);
+  schemas.set(wood+'_wood',axis);
+}
+for(const color of colors.split(' '))schemas.set(color+'_stained_glass_pane',sides);
+for(const name of (masonry+' '+woods).split(' ')){
+  schemas.set(name+'_stairs',stairs);
+  schemas.set(name+'_slab',slab);
+}
+
+// Canonicalize property order for BlockStateParser.serialize and mirror only
+// properties whose direction changes. A double reflection keeps handedness.
+export function detailState(value,sx=1,sz=1){
+  if(typeof value!=='string'||value.length>128)return;
+  const match=/^(?:minecraft:)?([a-z_]+)(?:\[([a-z_0-9=,]+)\])?$/.exec(value);
+  if(!match)return;
+  const [,name,raw]=match,schema=schemas.get(name);
+  if(!schema)return;
+  const props=new Map();
+  for(const item of raw?.split(',')??[]){
+    const [key,v,extra]=item.split('=');
+    if(extra!==undefined||props.has(key)||!Object.hasOwn(schema,key)||!schema[key].includes(v))return;
+    props.set(key,v);
+  }
+  if(schema===leaves&&!props.has('persistent'))return;
+  const opposite={east:'west',west:'east',north:'south',south:'north'};
+  const reflect=k=>((k==='east'||k==='west')?sx:sz)<0?opposite[k]:k;
+  const pairs=Object.keys(schema).map(k=>{
+    const source=schema===sides&&k!=='waterlogged'?reflect(k):k;
+    let v=props.get(source)??schema[k][0];
+    if(k==='facing')v=reflect(v);
+    if(k==='shape'&&sx*sz<0)v=v.replace(/left|right/,s=>s==='left'?'right':'left');
+    return k+'='+v;
+  });
+  return 'minecraft:'+name+'['+pairs.join(',')+']';
+}
+
+export function equalState(a,b){
+  if(a===b)return true;
+  // Unknown mod states and invalid combinations are never silently defaulted.
+  const state=detailState(a);
+  return state!==undefined&&state===detailState(b);
+}

@@ -1,5 +1,7 @@
 # Minecraft 实拍与局部返修
 
+使用本地照片、测试大型教堂或导出高清渲染，请看[参考图与教堂工作流](CATHEDRAL.md)。
+
 在 Windows 的独立 Deuterium IX 实验世界中，使用 Minecraft 1.21.1 / NeoForge 21.1.248 客户端、相机 Mod 0.5.0 与服务端桥接 0.4.0。需要本地已安装的游戏、资源与有图像能力的 Codex CLI。仓库不包含游戏资产。
 
 ## 使用

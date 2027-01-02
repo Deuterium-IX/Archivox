@@ -34,7 +34,7 @@ export async function codexDesign(prompt,images=[]) {
       '--disable','shell_tool','--disable','unified_exec','--disable','plugins','--disable','multi_agent',
       '-c','web_search="disabled"','-c','model_reasoning_effort="low"','--json'];
     for(const [i,png] of images.entries()){
-      const path=join(cwd,'view-'+(i+1)+'.png');
+      const path=join(cwd,'view-'+(i+1)+(png[0]===255?'.jpg':'.png'));
       await writeFile(path,png);
       args.push('--image',path);
     }
@@ -73,7 +73,7 @@ export function designBrief(scan,wish,previous,terrainEnabled=false) {
     terrainEnabled ? sculptGuide+' 每个方案都必须提供 sculpt 字段。若还要求建筑，请另附 ops、district、bridge 或 brush 之一。纯地形无需添加建筑。target=lowestSurface+相对高度。' :
       '禁止提供 sculpt，未授权修改地形。如需修改地形请使用 /wish terrain。',
     '真实河道上跨河建桥时只返回 {"title":"桥名","bridge":{"axis":"auto","width":5,"style":"stone"}}，axis 可为 auto、x 或 z（桥行走方向），宽含栏杆 3–11 格，style 选择 stone、wood、modern、chinese。自动检测两岸，无需 ops。',
-    '根据愿望原创结构，重视轮廓、配色、入口、层次、间接照明和可施工性，建议 12–40 条简洁操作。实际尺寸必须适合干燥空地。选址器会自动平移至地面并沿坡补基础。雕刻以外不得拆改世界。局部 Y=0 是地板。',
+    '立面分窗框、玻璃、柱脚、檐口，屋面随坡使用有朝向的楼梯和半砖收边。室内按功能布置桌椅、灯饰，入口留足净空；有场地时庭院绿化要避开主路，连续铺路连接大门。根据愿望原创结构，重视轮廓、配色、入口、层次、间接照明和可施工性，建议 12–40 条简洁操作。实际尺寸必须适合干燥空地。选址器会自动平移至地面并沿坡补基础。雕刻以外不得拆改世界。局部 Y=0 是地板。',
     '地形由北到南，每项代表 step×step 格，数字是相对地面高度，# 是障碍，~ 是水，null 未知。尽量留出边距。'+JSON.stringify(terrain),
     previous?'上个未施工设计，若是修改要求请基于此调整：'+JSON.stringify(previous).slice(0,12000):'',
     '玩家建筑需求：'+JSON.stringify(wish)

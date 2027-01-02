@@ -1,3 +1,4 @@
+import {reference,withReference} from './reference.mjs';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
@@ -30,9 +31,11 @@ export async function inspectWorld({request,send,box,baseline,dir,input}){
     console.log('PROBE_PASS');
     return;
   }
-  const wish=input.wish||'地块中央抬高两格缓坡，坡顶设计一座日式茶室。使用raise和ops，宽深9到11格，北门、双层屋檐、大面积透明无色glass玻璃窗，确保室内净高至少4格、原木柱、夜间照明和小茶桌，留出通行空间。';
+  const wish=input.wish||(process.env.ARCHIVOX_REFERENCE?'以参考图为准，在中心平缓抬高一格，保持主体朝向和比例，建筑宽深不超过24格。使用raise和ops。':'地块中央抬高两格缓坡，坡顶设计一座日式茶室。使用raise和ops，宽深9到11格，北门、双层屋檐、大面积透明无色glass玻璃窗，确保室内净高至少4格、原木柱、夜间照明和小茶桌，留出通行空间。');
   if(typeof wish!=='string'||/[\r\n\0]/.test(wish)||wish.length>256)throw Error('愿望须为单行短文本');
-  const worker=createWorker({capture});
+  const image=await reference(process.env.ARCHIVOX_REFERENCE);
+  const model=withReference(image);
+  const worker=createWorker({capture,generate:model,review:model});
   async function run(action){
     for(let i=0;i<60;i++){
       await wait(250);
@@ -54,7 +57,7 @@ export async function inspectWorld({request,send,box,baseline,dir,input}){
   assert.equal(p.rounds,2);
   assert(p.trials.every(t=>t.photos.length===4&&t.native.verified&&t.native.undone));
   for(const round of [1,2])assert(p.trials.some(t=>t.visual.round===round&&t.localEdits>0&&t.localEdits<=96));
-  if(!input.wish)assert(p.trials[0].photos.filter(p=>p.label.includes('室内')).length===2);
+  if(!input.wish&&!process.env.ARCHIVOX_REFERENCE)assert(p.trials[0].photos.filter(p=>p.label.includes('室内')).length===2);
   await restored();
   const built=await run('build');
   try{
