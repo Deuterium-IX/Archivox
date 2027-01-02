@@ -1,7 +1,7 @@
 import {createInterface} from 'node:readline';
-import {catalog,createAgent} from './live.mjs';
+import {catalog,createAgent,selectionRequest} from './live.mjs';
 
-const invoke = createAgent();
+const invoke = createAgent(selectionRequest);
 const versions = ['2025-11-25','2025-06-18','2025-03-26','2024-11-05'];
 const send = msg => console.log(JSON.stringify({jsonrpc:'2.0',...msg}));
 for await (const line of createInterface({input:process.stdin})) {

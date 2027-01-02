@@ -83,7 +83,13 @@ aside{background:#fbfcfb;border-right:1px solid var(--line)}
 #tree details[open]>summary:before{content:'▾'}
 #tree summary button{padding-left:7px}
 .snapshotActions,.controls{display:flex;align-items:center;gap:4px;flex:none}
-.snapshotActions{gap:12px}
+.snapshotActions{gap:10px;flex-wrap:wrap;justify-content:flex-end;max-width:53%}
+.lockStatus,.record .lockTag{color:var(--green);font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.lockStatus:not(:empty){margin-top:5px}
+.lockStatus.warning,.record .lockTag.warning{color:#93510a}
+.lockTag{display:block}
+.controls .readonly{font-size:12px;color:var(--muted);padding-left:7px}
+#unlock,#libraryUnlock{color:var(--green);background:var(--mint);border-color:#bfd9cd}
 .controls button{border:none;background:transparent;color:var(--green);padding:7px;font-size:13px}
 .controls button:hover{background:var(--mint)}
 .controls [data-action=delete]{color:#a43722}
@@ -112,7 +118,7 @@ aside{background:#fbfcfb;border-right:1px solid var(--line)}
   .entry{padding-block:8px}
   .record .controls{justify-self:end}
   .source{flex-wrap:wrap;gap:6px}
-  .snapshotActions{flex-wrap:wrap;gap:6px;max-width:100%}
+  .snapshotActions{gap:6px;max-width:100%;justify-content:flex-start}
   #workspace{min-height:630px}
 }
 @media(max-width:580px){

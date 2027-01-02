@@ -8,6 +8,7 @@ const bounds=item=>item.dimension.replace(/^minecraft:/,'')+' · ('+item.min.joi
 const size=item=>item.max.map((n,i)=>n-item.min[i]+1).join(' × ');
 let generation=0,timer,notice,source,model,scene,key,place,working=false;
 let records=[],folder=[],page='view';
+let renewal,renewing=false,leaseWarning='';
 function notify(message){
   clearTimeout(notice);
   text('toast',message);
@@ -36,11 +37,86 @@ function visible(loaded){
   $('canvas').hidden=document.querySelector('.tools').hidden=document.querySelector('.cut').hidden=!loaded;
   $('empty').hidden=loaded;
   $('save').disabled=!loaded||working;
+  if(!loaded)$('lock').disabled=true;
   if(!loaded){
     key=place=model=null;
     text('metrics','');
     text('inspect','');
   }
+}
+function setSource(s){
+  if(source?.holding&&!s.holding)leaseWarning='编辑已结束或已过期。请重新确认范围后开始编辑。';
+  if(source?.player!==s.player)leaseWarning='';
+  source=s;
+  const {holding}=s,lock=s.active?s.lock:null;
+  const mine=holding&&lock?.mine,foreign=lock&&!lock.mine;
+  if(!mine){clearInterval(renewal);renewal=null}
+  else if(!renewal)renewal=setInterval(renew,30000);
+  let message=leaseWarning;
+  if(foreign)message=lock.holder+' 正在编辑此区域 · 当前只读';
+  if(holding&&!mine)message=(foreign?message+'。':'')+'原编辑范围已失效或发生变化，请先结束编辑。';
+  if(mine&&!message)message='编辑中 · 可在 Codex 中提出设计要求。切换选区或换号前请先结束编辑。';
+  const expired=mine&&lock.expiresAt<=Date.now();
+  if(expired)message='编辑锁可能已过期，等待服务器确认。';
+  if(!s.active&&!holding)message='保存后，在选区库打开快照即可与 Agent 编辑。';
+  for(const id of ['lockStatus','libraryLockStatus']){
+    if($(id).textContent!==message)text(id,message);
+    $(id).classList.toggle('warning',!!s.active&&(!mine||expired||!!leaseWarning));
+  }
+  $('unlock').hidden=$('libraryUnlock').hidden=!holding;
+  $('lock').hidden=!!holding||!s.active;
+  $('save').classList.toggle('primary',!s.active);
+  permissions();
+}
+function permissions(){
+  $('lock').disabled=working||!source?.active||!model||model.revision!==source?.revision||!!source.lock;
+  $('save').disabled=working||!model;
+  $('unlock').disabled=$('libraryUnlock').disabled=working;
+}
+async function renew(){
+  if(renewing||!source?.active||!source.holding||!source.lock?.mine)return;
+  renewing=true;
+  try{
+    await api('/renew',{});
+    leaseWarning='';
+  }catch(e){
+    if(source?.holding){
+      leaseWarning='暂时无法续期，请确认编辑状态。'+e.message;
+      notify(leaseWarning);
+    }
+  }finally{renewing=false}
+}
+async function editLease(start){
+  if(working||start&&(!source?.active||!model||model.revision!==source.revision||source.lock||source.holding))return;
+  working=true;
+  permissions();
+  stop();
+  try{
+    await api(start?'/lock':'/unlock',start?{revision:model.revision}:{});
+    if(!start){
+      source.holding=false;
+      clearInterval(renewal);
+      renewal=null;
+    }
+    leaseWarning='';
+    notify(start?'已锁定编辑范围，请在 Codex 中描述设计需求':'已结束编辑');
+  }catch(e){
+    leaseWarning=e.message;
+    notify(e.message);
+  }finally{
+    working=false;
+    if(page==='library')await library();
+    else await sync();
+    permissions();
+  }
+}
+$('lock').onclick=()=>editLease(true);
+$('unlock').onclick=$('libraryUnlock').onclick=()=>editLease(false);
+function canSwitch(){
+  if(working)return false;
+  if(source?.holding){notify('请先结束编辑，再切换选区或换号');return false}
+  leaseWarning='';
+  return true;
 }
 function describe(s){
   const item=s.active;
@@ -49,8 +125,7 @@ function describe(s){
   text('badge',item?'共享快照':'私有实时');
   $('badge').classList.toggle('shared',!!item);
   text('sourceInfo','Codex 当前选区 · '+(item?item.ownerName+' · 更新于 '+stamp(item)+' · 施工后自动刷新':s.player+' · 仅自己可见'));
-  controls($('manage'),item);
-  $('back').parentElement.hidden=!item;
+  controls($('manage'),item&&{...item,lock:s.lock});
   $('back').hidden=!item;
   $('save').hidden=!!item;
   $('guide').hidden=!!item;
@@ -92,7 +167,7 @@ async function sync(){
   try{
     const s=await api('/sync');
     if(ticket!==generation)return;
-    source=s;
+    setSource(s);
     if(!s.paired){
       visible(false);
       show('pair');
@@ -126,6 +201,7 @@ async function sync(){
     }
     scene.load(result,keep);
     model=result;
+    permissions();
     if(keep)slice();
     else{resetSlice();viewpoint('home')}
     text('metrics',bounds(result)+'　·　'+size(result)+'　·　'+result.blocks.length.toLocaleString('zh-CN')+' 个方块');
@@ -144,7 +220,7 @@ async function sync(){
   }
 }
 $('account').onclick=()=>{
-  if(working)return;
+  if(!canSwitch())return;
   stop();
   show('pair');
   $('pairForm').reset();
@@ -166,7 +242,7 @@ function formAction(id,execute){
     catch(e){error.textContent=e.message}
     finally{
       working=submit.disabled=false;
-      if(model)$('save').disabled=false;
+      permissions();
     }
   };
 }
@@ -179,7 +255,7 @@ formAction('pairForm',async fields=>{
   await sync();
 });
 async function switchTo(id){
-  if(working)return;
+  if(!canSwitch())return;
   stop();
   working=true;
   try{
@@ -191,7 +267,7 @@ async function switchTo(id){
   }catch(e){
     notify(e.message);
     if(page==='view')sync();
-  }finally{working=false;if(model)$('save').disabled=false}
+  }finally{working=false;permissions()}
 }
 $('libraryBack').onclick=$('back').onclick=()=>switchTo(null);
 const dialog=$('saveDialog');
@@ -239,11 +315,17 @@ const manage=$('manageDialog'),form=$('manageForm');
 let operation;
 function controls(group,item){
   group.hidden=!item?.version;
-  const key=group.hidden?'':JSON.stringify([item.id,item.version,item.canManage]);
+  const key=group.hidden?'':JSON.stringify([item.id,item.version,item.canManage,item.lock?.holder,item.lock?.mine]);
   if(group.dataset.key===key)return;
   group.dataset.key=key;
   group.replaceChildren();
   if(group.hidden)return;
+  if(item.lock&&!item.lock.mine){
+    const tag=el('span','只读');
+    tag.className='readonly';
+    group.append(tag);
+    return;
+  }
   for(const [action,[label]] of Object.entries(actions)){
     if(action!=='refresh'&&!item.canManage)continue;
     const button=el('button',label);
@@ -254,6 +336,7 @@ function controls(group,item){
 }
 function openAction(item,action){
   if(working||(!item.canManage&&action!=='refresh'))return;
+  if(item.lock&&action==='delete'){notify('请先结束编辑，再删除快照');return}
   operation={item,action};
   const [label,note]=actions[action],editing=action==='edit';
   form.reset();
@@ -265,6 +348,8 @@ function openAction(item,action){
   if(editing){
     form.elements.name.value=item.name;
     form.elements.path.value=item.path.join(' / ');
+    form.elements.replace.disabled=!!item.lock;
+    if(item.lock)text('manageNote','编辑期间可以修改名称和目录。重划范围前请先结束编辑。');
     loadPaths();
   }
   form.querySelector('.error').textContent='';
@@ -292,6 +377,11 @@ function drawList(){
     const row=el('button'),name=el('span');
     row.className='entry';
     name.append(el('b',item.name),el('span',item.path.join(' / ')));
+    if(item.lock){
+      const tag=el('span',item.lock.mine?'我正在编辑':item.lock.holder+' 正在编辑');
+      tag.className=item.lock.mine?'lockTag':'lockTag warning';
+      name.append(tag);
+    }
     row.append(name,el('span',item.ownerName),el('span',stamp(item)),el('span',size(item)));
     row.onclick=()=>switchTo(item.id);
     const record=el('div'),group=el('div');
@@ -341,26 +431,41 @@ function drawTree(){
   add($('tree'),root,[]);
 }
 $('libraryTab').onclick=()=>{if(!working)library()};
-async function library(){
+async function library(poll=false){
   stop();
   const ticket=generation;
   show('library');
-  $('libraryBack').hidden=true;
-  text('current','');
-  $('tree').replaceChildren();
-  text('items','正在读取…');
-  text('folder','全部快照');
+  if(!poll){
+    $('libraryBack').hidden=true;
+    text('current','');
+    $('tree').replaceChildren();
+    text('items','正在读取…');
+    text('folder','全部快照');
+  }
   try{
     const [result,status]=await Promise.all([api('/library'),api('/sync')]);
     if(ticket!==generation)return;
-    source=status;
+    const previous=source?.active?.id;
+    setSource(status);
+    if(!status.paired){show('pair');return}
+    const before=records;
     records=result.items.sort((a,b)=>updated(b).localeCompare(updated(a)));
     const active=records.find(item=>item.id===status.active?.id)||status.active;
     $('libraryBack').hidden=!active;
     text('current','Codex 当前选区 · '+(active?active.ownerName+' / '+active.name:'我的私有实时选区'));
-    folder=[];
-    drawTree();
+    if(poll&&previous===active?.id&&JSON.stringify(before)===JSON.stringify(records))return;
+    if(!poll||JSON.stringify(before.map(x=>x.path))!==JSON.stringify(records.map(x=>x.path))){
+      folder=[];
+      drawTree();
+    }
     drawList();
-  }catch(e){if(ticket===generation)text('items',e.message)}
+  }catch(e){
+    if(ticket===generation){
+      text('items',e.message);
+      records=[];
+    }
+  }finally{
+    if(ticket===generation&&page==='library')timer=setTimeout(()=>library(true),5000);
+  }
 }
 sync();

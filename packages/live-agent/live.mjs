@@ -8,12 +8,20 @@ import { analyze, plan, planBridge } from './planner.mjs';
 import { planDistrict } from './district.mjs';
 import { planBrush } from './brush.mjs';
 
-export async function request(route, data, env = process.env) {
+export async function selectionRequest(route,data){
+  if(!['validate','build','undo'].includes(route))return request(route,data);
+  const {config}=await import('./map-config.mjs');
+  const {mapEditHeaders}=await import('./personal-map.mjs');
+  const origin='http://127.0.0.1:'+Number(process.env.ARCHIVOX_PORT||18765);
+  return request(route,data,process.env,await mapEditHeaders(await config(),origin));
+}
+
+export async function request(route, data, env = process.env, playerHeaders = {}) {
   if (!env.ARCHIVOX_TOKEN || env.ARCHIVOX_TOKEN.length < 16) throw Error('Missing ARCHIVOX_TOKEN');
   const port = Number(env.ARCHIVOX_PORT || 18765);
   const response = await fetch('http://127.0.0.1:' + port + '/' + route, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(120000),
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.ARCHIVOX_TOKEN },
+    headers: { ...playerHeaders, 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.ARCHIVOX_TOKEN },
     body: JSON.stringify(data)
   });
   const result = await response.json();

@@ -46,6 +46,7 @@ public final class ArchivoxBridge {
         NeoForge.EVENT_BUS.addListener(this::registerControl);
         NeoForge.EVENT_BUS.addListener(wishes::logout);
         maps.register();
+        LockedInteractions.register();
         NeoForge.EVENT_BUS.addListener(this::start);
         NeoForge.EVENT_BUS.addListener(this::tick);
         NeoForge.EVENT_BUS.addListener(this::stop);
@@ -134,6 +135,8 @@ public final class ArchivoxBridge {
                 return;
             }
             Job job = new Job(path, request);
+            job.playerAuth = exchange.getRequestHeaders().getFirst("X-Archivox-Player");
+            job.snapshot = exchange.getRequestHeaders().getFirst("X-Archivox-Snapshot");
             if (personal) job.personal = maps.new Request(path, request, auth);
             active = job;
             if (stopping) return;
@@ -199,6 +202,7 @@ public final class ArchivoxBridge {
 
     private void stop(ServerStoppingEvent event) {
         stopping = true;
+        RegionLocks.clear();
         Job job = active;
         if (job != null && !job.done.isDone()) {
             if (job.edit != null) job.edit.abort();
@@ -216,6 +220,8 @@ public final class ArchivoxBridge {
         MapAccess.Request personal;
         ProtectedBoxes protectedBoxes;
         Edit edit;
+        String playerAuth;
+        String snapshot;
 
         Job(String path, JsonObject request) {
             this.path = path;
@@ -245,7 +251,13 @@ public final class ArchivoxBridge {
                 case "/build", "/undo", "/validate" -> {
                     if (edit == null) {
                         wishes.authorize(server, request, path);
-                        edit = new Edit(server, request, path);
+                        java.util.UUID actor = null;
+                        if (playerAuth != null || snapshot != null) {
+                            if (snapshot == null || request.has("job")) throw new IllegalArgumentException("Expected saved selection");
+                            actor = MapAccess.authenticate(server, playerAuth);
+                            playerAuth = null;
+                        }
+                        edit = new Edit(server, request, path, actor, snapshot);
                     }
                     yield edit.advance();
                 }

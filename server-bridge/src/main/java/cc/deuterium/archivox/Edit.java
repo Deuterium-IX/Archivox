@@ -98,7 +98,12 @@ final class Edit {
     private Exception failure;
     private int skipped;
 
-    Edit(MinecraftServer server, JsonObject request, String route) throws IOException {
+    private final UUID mapActor;
+    private final String snapshot;
+
+    Edit(MinecraftServer server, JsonObject request, String route, UUID actor, String snapshot) throws IOException {
+        this.mapActor = actor;
+        this.snapshot = snapshot;
         undo = route.equals("/undo");
         validateOnly = route.equals("/validate");
         owner = request.has("wishOwner") ? request.get("wishOwner").getAsString() : "console";
@@ -193,6 +198,7 @@ final class Edit {
         int end = Math.min(applied + batch, changes.size());
         while (applied < end) {
             Change change = changes.get(applied);
+            checkLock(change.pos());
             checkCurrent(change.pos(), change.before());
             if (terrain != null) terrain.beforeWrite(change.pos());
             if (change.after().isAir()) checkFooting(change.pos());
@@ -224,10 +230,18 @@ final class Edit {
         return false;
     }
 
+    private void checkLock(BlockPos pos) {
+        if (validateOnly && mapActor == null) return;
+        String dimension = level.dimension().location().toString();
+        if (mapActor == null) RegionLocks.check(owner, dimension, pos);
+        else RegionLocks.requireHeld(mapActor, dimension, pos, snapshot);
+    }
+
     private void validate(JsonArray row) {
         if (row.size() != 5) throw new IllegalArgumentException("Expected [x,y,z,expected,new]");
         BlockPos pos = Region.position(row);
         if (!region.contains(pos)) throw new IllegalArgumentException("Outside selection: " + pos.toShortString());
+        checkLock(pos);
         protectedBoxes.check(pos);
         if (!seen.add(pos)) throw new IllegalArgumentException("Duplicate position: " + pos.toShortString());
         String expected = row.get(3).getAsString(), target = row.get(4).getAsString();

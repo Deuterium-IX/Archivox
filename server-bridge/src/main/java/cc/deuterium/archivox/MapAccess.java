@@ -35,7 +35,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 /** Player-scoped, read-only access. No command or HTTP route here authorizes an edit. */
 final class MapAccess {
     static final Set<String> ROUTES = Set.of("/map/pair", "/map/live", "/map/scan", "/map/list", "/map/save",
-            "/map/edit", "/map/delete", "/map/refresh");
+            "/map/edit", "/map/delete", "/map/refresh", "/map/lock", "/map/renew", "/map/unlock");
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final long TTL = Duration.ofDays(7).toMillis();
     private record Code(String text, long issued) {}
@@ -78,6 +78,7 @@ final class MapAccess {
                     codes.remove(uuid);
                     try {
                         Files.deleteIfExists(sessionPath(ctx.getSource().getServer(), uuid));
+                        RegionLocks.release(uuid);
                         player.sendSystemMessage(Component.literal("[Archivox] 已撤销配对。"));
                     } catch (IOException ex) {
                         player.sendSystemMessage(Component.literal("[Archivox] 撤销失败，请联系管理员。"));
@@ -184,10 +185,11 @@ final class MapAccess {
         } catch (IOException ex) {
             throw new IllegalStateException("Cannot save pairing");
         }
+        RegionLocks.release(uuid);
         return Map.of("token", token, "player", player.getGameProfile().getName(), "uuid", uuid.toString());
     }
 
-    private static UUID authenticate(MinecraftServer server, String auth) {
+    static UUID authenticate(MinecraftServer server, String auth) {
         if (auth == null || !auth.matches("Bearer [0-9a-f-]{36}\\.[0-9a-f]{64}")) throw invalid();
         try {
             String token = auth.substring(7);
@@ -215,6 +217,7 @@ final class MapAccess {
     private static Map<String, Object> record(SharedSelections.Actor actor, Map<String, Object> saved) {
         var data = new HashMap<>(saved);
         data.remove("dataId");
+        RegionLocks.describe(actor.id(), data);
         data.put("canManage", actor.canManage(saved));
         data.put("player", data.remove("ownerName"));
         data.put("uuid", data.remove("ownerUuid"));
@@ -242,6 +245,22 @@ final class MapAccess {
             var actor = new SharedSelections.Actor(uuid,
                     player != null && server.getPlayerList().isOp(player.getGameProfile()));
             Path world = server.getWorldPath(LevelResource.ROOT);
+            if (path.equals("/map/renew") || path.equals("/map/unlock")) {
+                fields(body, "leaseId");
+                return RegionLocks.manage(uuid, string(body, "leaseId"), path.equals("/map/renew"));
+            }
+            if (path.equals("/map/lock")) {
+                fields(body, "id", "version");
+                String holder = player != null ? player.getGameProfile().getName()
+                        : server.getProfileCache() == null ? uuid.toString()
+                        : server.getProfileCache().get(uuid).map(profile -> profile.getName()).orElse(uuid.toString());
+                try {
+                    var row = SharedSelections.refreshSource(world, body);
+                    return RegionLocks.lock(uuid, holder, row);
+                } catch (IOException ex) {
+                    throw new IllegalStateException("Map storage unavailable");
+                }
+            }
             if (path.equals("/map/list")) {
                 fields(body);
                 return (Storage) () -> Map.of("items", SharedSelections.list(world).stream().map(row -> record(actor, row)).toList());
@@ -251,7 +270,10 @@ final class MapAccess {
             boolean refresh = path.equals("/map/refresh");
             if (path.equals("/map/delete")) {
                 fields(body, "id", "version");
-                return (Storage) () -> SharedSelections.delete(world, actor, body);
+                return (Storage) () -> {
+                    RegionLocks.requireWritable(uuid, SharedSelections.manageable(world, actor, body), true);
+                    return SharedSelections.delete(world, actor, body);
+                };
             }
             if (edit) {
                 fields(body, "id", "version", "name", "path", "replace");
@@ -260,7 +282,10 @@ final class MapAccess {
                     throw new IllegalArgumentException("Expected replace boolean");
                 }
                 if (!body.get("replace").getAsBoolean()) {
-                    return (Storage) () -> record(actor, SharedSelections.rename(world, actor, body));
+                    return (Storage) () -> {
+                        RegionLocks.requireWritable(uuid, SharedSelections.manageable(world, actor, body), false);
+                        return record(actor, SharedSelections.rename(world, actor, body));
+                    };
                 }
             } else if (refresh) fields(body, "id", "version");
             else if (save) fields(body, "name", "path", "min", "max", "dimension");
@@ -271,6 +296,7 @@ final class MapAccess {
                     try {
                         original = refresh ? SharedSelections.refreshSource(world, body)
                                 : SharedSelections.manageable(world, actor, body);
+                        RegionLocks.requireWritable(uuid, original, edit);
                     } catch (IOException ex) {
                         throw new IllegalStateException("Map storage unavailable");
                     }
@@ -286,6 +312,7 @@ final class MapAccess {
             JsonObject box = ArchivoxBridge.JSON.toJsonTree(area).getAsJsonObject();
             if (path.equals("/map/live")) {
                 var result = new HashMap<>(area);
+                RegionLocks.describe(uuid, result);
                 result.put("player", name);
                 result.put("uuid", uuid.toString());
                 return result;
@@ -298,6 +325,7 @@ final class MapAccess {
                         }
                     }
                 }
+                if (save || edit) RegionLocks.requireWritable(uuid, area, false);
                 start = box;
                 scan = new Region.Scan(Region.parse(server, box), false);
             } else if (!start.equals(box)) {
@@ -309,6 +337,7 @@ final class MapAccess {
             if (refresh) return (Storage) () -> record(actor, SharedSelections.refresh(world, body, blocks));
             if (save || edit) return (Storage) () -> record(actor, SharedSelections.save(world, actor, name, body, area, blocks));
             var data = new HashMap<>(area);
+            RegionLocks.describe(uuid, data);
             data.put("blocks", blocks);
             data.put("player", name);
             data.put("uuid", uuid.toString());

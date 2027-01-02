@@ -9,6 +9,8 @@ const hash=body=>createHash('sha256').update(JSON.stringify(body)).digest('hex')
 const same=(a,b)=>a.dimension===b.dimension&&JSON.stringify([a.min,a.max])===JSON.stringify([b.min,b.max]);
 const validID=id=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id);
 const messages=[
+  [/lease missing|lease expired/i,'编辑锁已过期，请重新开始编辑'],
+  [/region locked|lease required/i,'区域已锁定，请先结束编辑或等待对方释放'],
   [/owner/i,'仅创建者或在线 OP 可编辑和删除'],
   [/version/i,'快照已更新，请重新打开选区库后再试'],
   [/expired|unauthorized|revoked|invalid token|invalid session/i,'配对已失效，请重新配对'],
@@ -61,7 +63,9 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
   let auth,active=null,data,revision,timer,closed=false,task,epoch=0,blocked=false,lastCheck=0;
   let status={paired:false,message:'请先验证游戏身份'};
   const invoke=(route,args={})=>call(origin,route,args,auth.token);
-  const managed=item=>({...item,canManage:!!auth&&(item.canManage===true||item.ownerUuid===auth.uuid)});
+  let leaseId;
+  const viewLock=l=>l?{holder:l.holder,mine:!!l.mine,expiresAt:l.expiresAt}:null;
+  const managed=item=>({...item,lock:viewLock(item.lock),canManage:!!auth&&(item.canManage===true||item.ownerUuid===auth.uuid)});
   function labels({name,path}){
     const ok=(s,len)=>typeof s==='string'&&s.trim()&&s.length<=len&&!/[\x00-\x1f/\\]/.test(s);
     if(!ok(name,64)||!Array.isArray(path)||!path.length||path.length>8||!path.every(s=>ok(s,32)))throw new Problem('请填写名称和 1 至 8 级目录');
@@ -71,8 +75,9 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
     await store(profile,{...auth,token:protect(auth.token),activeId:active?.id||null});
   }
   function clear(){
+    if(!auth||!active)leaseId=null;
     epoch++;data=null;revision=null;lastCheck=0;
-    status={paired:!!auth,player:auth?.player,active,message:auth?'同步选区中':'请先验证游戏身份'};
+    status={paired:!!auth,player:auth?.player,active,holding:!!leaseId,lock:active?.lock,message:auth?'同步选区中':'请先验证游戏身份'};
   }
   const selection=()=>active?{id:active.id}:{};
   async function update(){
@@ -84,7 +89,10 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
       if(version!==epoch)return;
       if(!active&&info.uuid!==auth.uuid)throw new Problem('身份不匹配，请重新配对',true);
       if(active&&info.id!==active.id)throw new Problem('共享快照不匹配');
-      if(active)active=managed(info);
+      if(active){
+        active=managed(info);
+        leaseId=info.lock?.mine?info.lock.leaseId:null;
+      }
       if(!active||!data||info.version!==data.snapshotVersion){
         const scan=await invoke('scan',selection());
         if(version!==epoch)return;
@@ -101,7 +109,7 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
         revision=hash([origin,auth.uuid,next]);data={...next,revision};
       }
       lastCheck=Date.now();
-      status={paired:true,player:auth.player,revision,checked:lastCheck,active,
+      status={paired:true,player:auth.player,revision,checked:lastCheck,active,holding:!!leaseId,lock:active?.lock,
         message:active?'共享快照 · 施工后自动刷新':'我的实时选区',min:data.min,max:data.max,dimension:data.dimension};
     }catch(e){
       if(version!==epoch)return;
@@ -112,9 +120,12 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
   const tick=()=>task??=(update().finally(()=>{task=null}));
   async function loop(){await tick();if(!closed)timer=setTimeout(loop,1250).unref()}
   async function operation(route,body={}){
+    const writing=route!=='library';
     if(blocked)throw new Problem('正在处理，请稍候');
-    blocked=true;
+    if(writing)blocked=true;
+    const session=auth;
     try{
+      if(leaseId&&['pair','switch'].includes(route))throw new Problem('请先结束编辑，再切换选区或换号');
       if(route==='pair'){
         const code=String(body.code||'').trim().toLowerCase(),player=String(body.player||cfg.player||'').trim();
         if(!/^[0-9a-f]{12}$/.test(code)||!/^[a-zA-Z0-9_]{0,16}$/.test(player))throw new Problem('请检查游戏 ID 和 12 位配对码');
@@ -125,7 +136,24 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
         await persist();void tick();return {ok:true,player:auth.player};
       }
       if(!auth)throw new Problem('请先在游戏中配对');
-      if(route==='library')return {items:(await invoke('list')).items.map(managed)};
+      if(['lock','renew','unlock'].includes(route)){
+        if(!active)throw new Problem('请先保存实时选区，再从选区库打开快照');
+        if(route==='lock'&&(!revision||revision!==body.revision||!active.version))throw new Problem('请先核对当前快照');
+        if(route!=='lock'&&!leaseId)throw new Problem('编辑锁已过期，请重新开始编辑');
+        const args=route==='lock'?{id:active.id,version:active.version}:{leaseId};
+        const result=await invoke(route,args);
+        epoch++;
+        leaseId=route==='unlock'?null:result.leaseId;
+        const lock=leaseId?viewLock(result):null;
+        active={...active,lock};
+        status={...status,active,holding:!!leaseId,lock};
+        return {ok:true};
+      }
+      if(route==='library'){
+        const list=await invoke('list');
+        if(auth!==session)throw new Problem('游戏账号已变更，请重新打开选区库');
+        return {items:list.items.map(managed)};
+      }
       if(route==='switch'){
         const id=body.id;
         if(id!==null&&!validID(id))throw new Problem('无效的共享选区');
@@ -157,9 +185,10 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
       }
       throw new Problem('无效请求');
     }catch(e){
-      if(e.auth){auth=null;active=null;clear()}
+      if(e.auth&&auth===session){auth=null;active=null;clear()}
+      if(e.message.includes('编辑锁已过期')){leaseId=null;clear();void tick()}
       throw new Error(e instanceof Problem?e.message:'操作失败，请检查连接后重试');
-    }finally{blocked=false}
+    }finally{if(writing)blocked=false}
   }
   try{
     const a=JSON.parse(await readFile(profile,'utf8'));
@@ -171,4 +200,18 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
   }catch(e){if(e.code!=='ENOENT')status.message='请重新配对游戏账号'}
   return {start:loop,close(){closed=true;clearTimeout(timer)},operation,status:()=>status,
     tick,get:k=>k==='source'?data:null};
+}
+
+// Only the separately authorized construction worker can attach a player
+// credential. Never return these headers via MCP, HTTP responses or logs.
+export async function mapEditHeaders(cfg,origin,home=dirname(file)){
+  if((cfg.server==='local'?await localAddress():cfg.server)!==origin)throw Error('施工服务器与选区服务器不一致');
+  const profile=join(home,'archivox-map',scope({origin})+'.json');
+  const a=JSON.parse(await readFile(profile,'utf8'));
+  if(!validID(a.activeId)||cfg.player&&cfg.player.toLowerCase()!==a.player.toLowerCase())
+    throw Error('请从选区库打开快照，并点击「与 Agent 编辑此区域」');
+  const token=protect(a.token,true);
+  const item=await api(origin,'live',{id:a.activeId},token);
+  if(!item.lock?.mine||item.id!==a.activeId)throw Error('请先锁定当前共享快照');
+  return {'X-Archivox-Player':'Bearer '+token,'X-Archivox-Snapshot':a.activeId};
 }

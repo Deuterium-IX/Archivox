@@ -72,6 +72,15 @@ test('private live map, shared static snapshot, return to live, player isolation
       saved={info:{...body,ownerName:'B',ownerUuid:'not-abc',version:'v1',id:'01234567-0000-4000-8000-000000000001'},state:live};
       return saved.info;
     }
+    if(route==='lock'){
+      assert.deepEqual(body,{id:saved.info.id,version:'v1'});
+      return saved.info.lock={leaseId:'secret-lease',holder:'A',mine:true,expiresAt:Date.now()+120000};
+    }
+    if(['renew','unlock'].includes(route)){
+      assert.equal(body.leaseId,'secret-lease');
+      if(route==='renew')return saved.info.lock;
+      delete saved.info.lock;return {ok:true};
+    }
     if(route==='refresh'){assert.deepEqual(body,{id:saved.info.id,version:'v1'});return saved.info}
     if(missing&&body.id)throw Error('Unavailable');
     if(route==='live')return body.id?saved.info:{...box,uuid:'abc',player:'A'};
@@ -82,6 +91,7 @@ test('private live map, shared static snapshot, return to live, player isolation
   const f=await open('A');
   await f.operation('pair',{code:'012345abcdef'});await f.tick();
   const revision=f.status().revision;
+  await assert.rejects(f.operation('lock',{revision}),/保存实时/);
   await assert.rejects(f.operation('save',{revision:'old'}));
   const row=await f.operation('save',{revision,name:'码头',path:['村庄','港口']});
   live='sand';
@@ -94,6 +104,14 @@ test('private live map, shared static snapshot, return to live, player isolation
   assert.equal(source.selectionName,'码头');
   assert.deepEqual(source.folders,['村庄','港口']);
   assert.equal(f.status().active.canManage,false);
+  await assert.rejects(f.operation('lock',{revision:'old'}),/核对/);
+  await f.operation('lock',{revision:f.status().revision});
+  assert.equal(f.status().holding,true);
+  assert(!JSON.stringify(f.status()).includes('secret-lease'));
+  await assert.rejects(f.operation('switch',{id:null}),/结束编辑/);
+  await f.operation('renew');
+  await f.operation('unlock');
+  assert.equal(f.status().holding,false);
   await f.operation('refresh',{id:row.id,version:'v1',ownerName:'attacker'});await f.tick();
   for(const op of ['edit','delete'])await assert.rejects(f.operation(op,{id:row.id,version:'v1'}),/仅创建者/);
   await assert.rejects(f.operation('save',{revision:f.status().revision}));
