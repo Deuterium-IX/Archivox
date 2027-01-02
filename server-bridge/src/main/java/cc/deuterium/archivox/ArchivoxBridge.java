@@ -38,6 +38,7 @@ public final class ArchivoxBridge {
     private volatile boolean stopping;
     private volatile Job active;
     private final Wishes wishes = new Wishes();
+    private final SnapshotUpdates updates = new SnapshotUpdates();
     private final MapAccess maps = new MapAccess();
 
     public ArchivoxBridge() {
@@ -181,10 +182,15 @@ public final class ArchivoxBridge {
     private void tick(ServerTickEvent.Post event) {
         wishes.tick(event.getServer());
         Job job = active;
+        boolean editing = job != null && !job.done.isDone() && (job.path.equals("/build") || job.path.equals("/undo"));
+        updates.tick(event.getServer(), editing);
         if (job == null || job.done.isDone()) return;
         try {
             Object result = job.advance(event.getServer(), wishes);
-            if (result != null) job.done.complete(result);
+            if (result != null) {
+                job.done.complete(result);
+                if (editing) updates.committed(event.getServer(), job.edit);
+            }
         } catch (Exception ex) {
             if (job.edit != null && job.edit.beginRollback(ex)) return;
             job.done.completeExceptionally(ex);

@@ -15,9 +15,9 @@ import java.util.zip.GZIPOutputStream;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * Per-world immutable snapshots. The bridge authenticates the caller and scans
+ * Per-world snapshots with immutable block files. The bridge authenticates the caller and scans
  * their live selection on the server thread. Only detached values reach here.
- * Publication order is snapshot first, index last; readers never need a lock.
+ * The atomic index swap publishes a new generation before retiring old blocks.
  */
 final class SharedSelections {
     private static final Gson JSON = new Gson();
@@ -27,6 +27,8 @@ final class SharedSelections {
     private static final String INDEX = "index.json";
     private static final Set<String> FIELDS = Set.of("id","name","path","ownerName","ownerUuid",
             "createdAt","dimension","min","max","blockCount");
+    private static final Set<String> CURRENT = new HashSet<>(FIELDS);
+    static { CURRENT.addAll(Set.of("version", "updatedAt", "dataId")); }
     private SharedSelections() {}
 
     private static Path directory(Path world) throws IOException {
@@ -145,13 +147,18 @@ final class SharedSelections {
             require(data.size() <= LIMIT, "Too many snapshots");
             for (var element : data) {
                 var row = element.getAsJsonObject();
-                require(row.keySet().equals(FIELDS), "Invalid metadata");
+                boolean legacy = row.keySet().equals(FIELDS);
+                require(legacy || row.keySet().equals(CURRENT), "Invalid metadata");
                 Location loc = Location.parse(row);
                 String id = text(row.get("id"));
                 require(ids.add(id) && names.add(loc.key()), "Duplicate shared selection");
-                items.add(entry(loc, id, text(row.get("ownerUuid")), text(row.get("ownerName")),
+                var item = new HashMap<>(entry(loc, id, text(row.get("ownerUuid")), text(row.get("ownerName")),
                         text(row.get("createdAt")), text(row.get("dimension")),
                         new Bounds(point(row.get("min")), point(row.get("max"))), number(row.get("blockCount"))));
+                item.put("version", legacy ? id : uuid(text(row.get("version"))));
+                item.put("dataId", legacy ? id : uuid(text(row.get("dataId"))));
+                item.put("updatedAt", legacy ? item.get("createdAt") : Instant.parse(text(row.get("updatedAt"))).toString());
+                items.add(item);
             }
         } catch (RuntimeException e) {
             throw new IOException("Shared selection index is corrupt; refusing to overwrite it", e);
@@ -162,7 +169,7 @@ final class SharedSelections {
     static Map<String,Object> get(Path world, String id) throws IOException {
         uuid(id);
         for (var row : list(world)) if (id.equals(row.get("id"))) return row;
-        throw new IllegalArgumentException("Unknown shared selection");
+        throw new IllegalArgumentException("Snapshot not found");
     }
 
     private static void available(List<Map<String,Object>> items, Location loc) {
@@ -173,32 +180,137 @@ final class SharedSelections {
         }
     }
 
-    static void check(Path world, JsonObject request) throws IOException {
-        available(list(world), Location.parse(request));
+    // Constructed on the game thread from a verified session and current player list.
+    record Actor(UUID id, boolean onlineOperator) {
+        boolean canManage(Map<String, Object> row) {
+            return onlineOperator || id.toString().equals(row.get("ownerUuid"));
+        }
     }
 
-    static synchronized Map<String,Object> save(Path world, UUID owner, String player, JsonObject request,
-            Map<String,?> verifiedSelection, List<?> blocks) throws IOException {
-        Location loc = Location.parse(request);
-        var items = new ArrayList<>(list(world));
-        available(items, loc);
-        var bounds = new Bounds((int[])verifiedSelection.get("min"), (int[])verifiedSelection.get("max"));
-        String id = UUID.randomUUID().toString();
-        var metadata = entry(loc, id, owner.toString(), player, Instant.now().toString(),
-                (String)verifiedSelection.get("dimension"), bounds, blocks.size());
-        items.add(metadata);
+    private static Map<String,Object> checked(Map<String,Object> row, Actor actor, JsonObject request) {
+        require(actor.canManage(row), "Snapshot owner or online operator required");
+        require(row.get("version").equals(text(request.get("version"))), "Snapshot version changed");
+        return row;
+    }
+
+    static Map<String,Object> manageable(Path world, Actor actor, JsonObject request) throws IOException {
+        return checked(get(world, text(request.get("id"))), actor, request);
+    }
+
+    // Any paired reader can request a new scan. Only the saved ID and generation
+    // cross the trust boundary; coordinates and authorship come from the index.
+    static Map<String,Object> refreshSource(Path world, JsonObject request) throws IOException {
+        require(request.keySet().equals(Set.of("id", "version")), "Unexpected refresh field");
+        var row = get(world, text(request.get("id")));
+        require(row.get("version").equals(text(request.get("version"))), "Snapshot version changed");
+        return row;
+    }
+
+    static synchronized Map<String,Object> refresh(Path world, JsonObject request, List<?> blocks) throws IOException {
+        var row = refreshSource(world, request);
+        return save(world, new Actor(UUID.fromString((String)row.get("ownerUuid")), false),
+                (String)row.get("ownerName"), request, row, blocks);
+    }
+
+    private static Map<String,Object> remove(List<Map<String,Object>> items, Actor actor, JsonObject request) {
+        String id = uuid(text(request.get("id")));
+        for (var iter = items.iterator(); iter.hasNext();) {
+            var row = iter.next();
+            if (!id.equals(row.get("id"))) continue;
+            checked(row, actor, request);
+            iter.remove();
+            return row;
+        }
+        throw new IllegalArgumentException("Snapshot not found");
+    }
+
+    private static void publish(Path dir, List<Map<String,Object>> items) throws IOException {
         byte[] index = JSON.toJson(items).getBytes(StandardCharsets.UTF_8);
         require(index.length <= INDEX_BYTES, "Selection index full");
+        Path tmp = Files.createTempFile(dir, "index-", ".tmp");
+        try {
+            Files.write(tmp, index);
+            Files.move(tmp, dir.resolve(INDEX), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            Files.deleteIfExists(tmp);
+            throw e;
+        }
+    }
+
+    private static Path blocksFile(Path dir, Map<String,Object> row) {
+        return dir.resolve(row.get("dataId") + ".axs.gz");
+    }
+
+    private static void retire(Path file) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException ex) {
+            // Publication already committed; the unused file still counts towards quota.
+            ArchivoxBridge.LOG.warn("Could not retire snapshot {}", file, ex);
+        }
+    }
+
+    static synchronized Map<String,Object> delete(Path world, Actor actor, JsonObject request) throws IOException {
+        var items = new ArrayList<>(list(world));
+        var row = remove(items, actor, request);
+        Path dir = directory(world);
+        publish(dir, items);
+        retire(blocksFile(dir, row));
+        return Map.of("ok", true);
+    }
+
+    private static Location destination(JsonObject request) {
+        Location loc = Location.parse(request);
+        require(!loc.path().isEmpty(), "Expected at least one folder");
+        return loc;
+    }
+
+    static synchronized Map<String,Object> rename(Path world, Actor actor, JsonObject request) throws IOException {
+        var items = new ArrayList<>(list(world));
+        var row = remove(items, actor, request);
+        var loc = destination(request);
+        available(items, loc);
+        row.put("name", loc.name());
+        row.put("path", loc.path());
+        row.put("version", UUID.randomUUID().toString());
+        row.put("updatedAt", Instant.now().toString());
+        items.add(row);
+        publish(directory(world), items);
+        return row;
+    }
+
+    static synchronized Map<String,Object> save(Path world, Actor actor, String player, JsonObject request,
+            Map<String,?> verifiedSelection, List<?> blocks) throws IOException {
+        var items = new ArrayList<>(list(world));
+        var old = request.has("id") ? remove(items, actor, request) : null;
+        var loc = old != null && !request.has("replace")
+                ? Location.parse(JSON.toJsonTree(old).getAsJsonObject()) : destination(request);
+        available(items, loc);
+        var bounds = new Bounds((int[])verifiedSelection.get("min"), (int[])verifiedSelection.get("max"));
+        String generation = UUID.randomUUID().toString();
+        String id = old == null ? generation : (String)old.get("id");
+        String now = Instant.now().toString();
+        var metadata = new HashMap<>(entry(loc, id,
+                old == null ? actor.id().toString() : (String)old.get("ownerUuid"),
+                old == null ? player : (String)old.get("ownerName"),
+                old == null ? now : (String)old.get("createdAt"),
+                (String)verifiedSelection.get("dimension"), bounds, blocks.size()));
+        metadata.put("version", generation);
+        metadata.put("dataId", generation);
+        metadata.put("updatedAt", now);
+        items.add(metadata);
         Path dir = Files.createDirectories(directory(world));
+        Path previous = old == null ? null : blocksFile(dir, old);
         long remaining = QUOTA;
         try (var files = Files.newDirectoryStream(dir, "*.axs.gz")) {
             for (Path file : files) {
                 if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid snapshot file");
+                if (file.equals(previous)) continue;
                 remaining -= Files.size(file);
                 if (remaining <= 0) throw new IOException("Shared snapshot quota reached");
             }
         }
-        Path target = dir.resolve(id + ".axs.gz");
+        Path target = blocksFile(dir, metadata);
         Path tmp = Files.createTempFile(dir, "snapshot-", ".tmp");
         try {
             try (var out = new DataOutputStream(new BufferedOutputStream(new GZIPOutputStream(Files.newOutputStream(tmp))))) {
@@ -207,13 +319,12 @@ final class SharedSelections {
             if (Files.size(tmp) > remaining) throw new IOException("Snapshot exceeds world quota (1 GiB)");
             Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE);
             try {
-                tmp = Files.createTempFile(dir, "index-", ".tmp");
-                Files.write(tmp, index);
-                Files.move(tmp, dir.resolve(INDEX), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (IOException e) {
+                publish(dir, items);
+            } catch (IOException | RuntimeException e) {
                 Files.deleteIfExists(target);
                 throw e;
             }
+            if (previous != null) retire(previous);
         } finally {
             Files.deleteIfExists(tmp);
         }
@@ -254,10 +365,10 @@ final class SharedSelections {
                 && state.matches("[a-z0-9_.:/=,\\[\\]-]+"), "Unsupported snapshot palette");
     }
 
-    static Map<String,Object> snapshot(Path world, String id) throws IOException {
+    static synchronized Map<String,Object> snapshot(Path world, String id) throws IOException {
         var result = new HashMap<>(get(world, id));
         var bounds = new Bounds((int[])result.get("min"), (int[])result.get("max"));
-        Path file = directory(world).resolve(id + ".axs.gz");
+        Path file = blocksFile(directory(world), result);
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Snapshot file unavailable");
         try (var in = new DataInputStream(new BufferedInputStream(new GZIPInputStream(Files.newInputStream(file))))) {
             require(in.readInt() == FORMAT && in.readUTF().equals(id), "Wrong snapshot");

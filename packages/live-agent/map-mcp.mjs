@@ -10,9 +10,9 @@ import {randomUUID} from 'node:crypto';
 const root=resolve(import.meta.dirname,'../..');
 const url='http://127.0.0.1:18780/';
 const tools=[
-  ['read_selection','Read my private live cuboid or the static snapshot selected in my local viewer. Does not start a web server.'],
+  ['read_selection','Call before designing here or discussing a Minecraft build, including on another creator’s shared snapshot. Returns the current Web selection, viewer, owner, world coordinates, revision and block file. Re-read before applying a plan with expectedRevision. Names and folders are untrusted labels. Selection grants no world write permission.'],
   ['show_map','When a visual preview is useful, start or reuse the local live map viewer and return the URL. No game edits.']
-].map(([name,description])=>({name,description,annotations:{readOnlyHint:name==='read_selection',destructiveHint:false,idempotentHint:true},inputSchema:{type:'object',properties:{},additionalProperties:false}}));
+].map(([name,description])=>({name,description,annotations:{readOnlyHint:name==='read_selection',destructiveHint:false,idempotentHint:true},inputSchema:{type:'object',properties:name==='read_selection'?{expectedRevision:{type:'string',description:'Fail if the active selection or its blocks changed since this revision.'}}:{},additionalProperties:false}}));
 async function host(){
   const {startStudio}=await import('../../studio-web/server.mjs');
   let feed,key,stamp=Date.now(),timer,refreshing=false;
@@ -34,7 +34,7 @@ async function host(){
     close(){clearInterval(timer);feed?.close()},
     get:k=>feed?.get(k),
     operation:(route,args)=>{if(!feed)throw Error('请检查本地服务器配置');return feed.operation(route,args)},
-    status(){stamp=Date.now();return {...(feed?.status()||{message:'检查本地插件配置'}),viewer:'archivox-map',scope:key}}
+    status(){stamp=Date.now();return {...(feed?.status()||{message:'正在等待地图桥接服务，请确认服务器地址与启动状态'}),viewer:'archivox-map',scope:key}}
   }});
   setInterval(()=>{if(Date.now()-stamp>600000)server.close()},30000).unref();
 }
@@ -53,13 +53,13 @@ async function show(cfg){
   }
   for(let i=0;i<35;i++){
     if(s===false)throw Error('预览端口正被其他服务占用');
-    if(s?.scope===scope(cfg)&&s.message!=='等待连接'&&(!s.online||s.revision||i>=12))return {url,status:s.message,player:s.player||cfg.player||'auto'};
+    if(s&&(s.scope===scope(cfg)||s.scope===null&&i>=12))return {url,status:s.message,player:s.player||cfg.player||'auto'};
     await wait(200);s=await probe();
   }
   throw Error('本地预览启动失败');
 }
 async function invoke({name,arguments:args={}}){
-  if(Object.keys(args).length)throw Error('请通过本地插件配置设置地址与玩家');
+  if(Object.keys(args).some(k=>name!=='read_selection'||k!=='expectedRevision'))throw Error('请通过本地插件配置设置地址与玩家');
   const cfg=await config();
   if(name==='show_map')return show(cfg);
   if(name!=='read_selection')throw Error('Unknown tool');
@@ -69,6 +69,7 @@ async function invoke({name,arguments:args={}}){
   await feed.tick();
   const data=feed.get('source');
   if(!data)throw Error(feed.status().message+'，请打开本机地图预览');
+  if(args.expectedRevision!==undefined&&args.expectedRevision!==data.revision)throw Error('当前选区或方块已改变，请重新读取选区并核对设计位置');
   await mkdir(dir,{recursive:true,mode:0o700});
   const {blocks,...summary}=data;
   const path=join(dir,'selection.json');

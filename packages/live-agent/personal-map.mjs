@@ -9,6 +9,8 @@ const hash=body=>createHash('sha256').update(JSON.stringify(body)).digest('hex')
 const same=(a,b)=>a.dimension===b.dimension&&JSON.stringify([a.min,a.max])===JSON.stringify([b.min,b.max]);
 const validID=id=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id);
 const messages=[
+  [/owner/i,'仅创建者或在线 OP 可编辑和删除'],
+  [/version/i,'快照已更新，请重新打开选区库后再试'],
   [/expired|unauthorized|revoked|invalid token|invalid session/i,'配对已失效，请重新配对'],
   [/offline|not online|must be online|不在线/i,'请使用配对角色进入服务器'],
   [/duplicate|already exists|already used/i,'该目录已有同名选区，请换一个名称'],
@@ -59,6 +61,12 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
   let auth,active=null,data,revision,timer,closed=false,task,epoch=0,blocked=false,lastCheck=0;
   let status={paired:false,message:'请先验证游戏身份'};
   const invoke=(route,args={})=>call(origin,route,args,auth.token);
+  const managed=item=>({...item,canManage:!!auth&&(item.canManage===true||item.ownerUuid===auth.uuid)});
+  function labels({name,path}){
+    const ok=(s,len)=>typeof s==='string'&&s.trim()&&s.length<=len&&!/[\x00-\x1f/\\]/.test(s);
+    if(!ok(name,64)||!Array.isArray(path)||!path.length||path.length>8||!path.every(s=>ok(s,32)))throw new Problem('请填写名称和 1 至 8 级目录');
+    return {name:name.trim(),path:path.map(s=>s.trim())};
+  }
   async function persist(){
     await store(profile,{...auth,token:protect(auth.token),activeId:active?.id||null});
   }
@@ -71,26 +79,30 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
     if(!auth||closed)return;
     const version=epoch;
     try{
-      if(data&&Date.now()-lastCheck<(active?10000:3000))return;
+      if(data&&Date.now()-lastCheck<(active?2500:3000))return;
       const info=await invoke('live',selection());
       if(version!==epoch)return;
       if(!active&&info.uuid!==auth.uuid)throw new Problem('身份不匹配，请重新配对',true);
       if(active&&info.id!==active.id)throw new Problem('共享快照不匹配');
-      if(active)active=info;
-      if(!active||!data){
+      if(active)active=managed(info);
+      if(!active||!data||info.version!==data.snapshotVersion){
         const scan=await invoke('scan',selection());
         if(version!==epoch)return;
+        if(active&&(info.version!==scan.version||(scan.id&&scan.id!==active.id)))throw new Problem('快照已更新，正在重读');
         if(!same(info,scan)||!Array.isArray(scan.blocks))throw new Problem('选区发生变化，正在重读');
         if(!active&&!same(info,await invoke('live')))throw new Problem('选区已变化，正在重读');
         if(version!==epoch)return;
         const {min,max,dimension}=scan;
         const next={min,max,dimension,blocks:scan.blocks,player:active?.ownerName||auth.player,
+          viewer:auth.player,owner:active?.ownerName||auth.player,
+          selectionName:active?.name||'我的实时选区',folders:active?.path||[],
+          snapshotVersion:active?.version,updatedAt:active?.updatedAt||active?.createdAt,
           snapshot:active?.id||null,mode:active?'snapshot':'live'};
-        revision=hash([auth.uuid,next]);data={...next,revision};
+        revision=hash([origin,auth.uuid,next]);data={...next,revision};
       }
       lastCheck=Date.now();
       status={paired:true,player:auth.player,revision,checked:lastCheck,active,
-        message:active?'共享快照 · 不随游戏变化':'我的实时选区',min:data.min,max:data.max,dimension:data.dimension};
+        message:active?'共享快照 · 施工后自动刷新':'我的实时选区',min:data.min,max:data.max,dimension:data.dimension};
     }catch(e){
       if(version!==epoch)return;
       if(e.auth){auth=null;active=null}
@@ -113,21 +125,35 @@ export async function personal(cfg,{home=dirname(file),call=api}={}){
         await persist();void tick();return {ok:true,player:auth.player};
       }
       if(!auth)throw new Problem('请先在游戏中配对');
-      if(route==='library')return {items:(await invoke('list')).items};
+      if(route==='library')return {items:(await invoke('list')).items.map(managed)};
       if(route==='switch'){
         const id=body.id;
         if(id!==null&&!validID(id))throw new Problem('无效的共享选区');
         const next=id===null?null:await invoke('live',{id});
         if(id!==null&&next.id!==id)throw new Problem('共享选区不可用');
-        active=next;clear();await persist();void tick();return {ok:true};
+        active=next?managed(next):null;clear();await persist();void tick();return {ok:true};
       }
       if(route==='save'){
         if(active||!data||!revision||body.revision!==revision)throw new Problem('请先返回我的实时选区并核对范围');
-        const {name,path}=body;
-        const ok=(s,len)=>typeof s==='string'&&s.trim()&&s.length<=len&&!/[\x00-\x1f/\\]/.test(s);
-        if(!ok(name,64)||!Array.isArray(path)||!path.length||path.length>8||!path.every(s=>ok(s,32)))throw new Problem('请填写名称和 1 至 8 级目录');
         const {min,max,dimension}=data;
-        return await invoke('save',{name:name.trim(),path:path.map(s=>s.trim()),min,max,dimension});
+        return await invoke('save',{...labels(body),min,max,dimension});
+      }
+      if(['edit','refresh','delete'].includes(route)){
+        const {id,version}=body;
+        if(!validID(id)||typeof version!=='string'||!version)throw new Problem('请重新打开选区库或更新服务器桥接');
+        const item=managed(await invoke('live',{id}));
+        if(route!=='refresh'&&!item.canManage)throw new Problem('仅创建者或在线 OP 可编辑和删除');
+        if(item.version!==version)throw new Problem('快照已更新，请重新打开选区库后再试');
+        const args={id,version};
+        if(route==='edit')Object.assign(args,labels(body),{replace:body.replace===true});
+        const result=await invoke(route,args);
+        if(active?.id===id){
+          active=route==='delete'?null:managed(result);
+          clear();
+          if(!active)await persist();
+          void tick();
+        }
+        return {ok:true};
       }
       throw new Problem('无效请求');
     }catch(e){

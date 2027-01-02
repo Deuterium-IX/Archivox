@@ -34,7 +34,8 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 /** Player-scoped, read-only access. No command or HTTP route here authorizes an edit. */
 final class MapAccess {
-    static final Set<String> ROUTES = Set.of("/map/pair", "/map/live", "/map/scan", "/map/list", "/map/save");
+    static final Set<String> ROUTES = Set.of("/map/pair", "/map/live", "/map/scan", "/map/list", "/map/save",
+            "/map/edit", "/map/delete", "/map/refresh");
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final long TTL = Duration.ofDays(7).toMillis();
     private record Code(String text, long issued) {}
@@ -211,8 +212,10 @@ final class MapAccess {
         return request.get(key).getAsString();
     }
 
-    private static Map<String, Object> record(Map<String, Object> saved) {
+    private static Map<String, Object> record(SharedSelections.Actor actor, Map<String, Object> saved) {
         var data = new HashMap<>(saved);
+        data.remove("dataId");
+        data.put("canManage", actor.canManage(saved));
         data.put("player", data.remove("ownerName"));
         data.put("uuid", data.remove("ownerUuid"));
         return data;
@@ -224,6 +227,7 @@ final class MapAccess {
         private final String auth;
         private JsonObject start;
         private Region.Scan scan;
+        private Map<String,Object> original;
 
         Request(String path, JsonObject body, String auth) {
             this.path = path;
@@ -234,23 +238,51 @@ final class MapAccess {
         Object advance(MinecraftServer server) {
             if (path.equals("/map/pair")) return pair(server, body);
             UUID uuid = authenticate(server, auth);
+            ServerPlayer player = server.getPlayerList().getPlayer(uuid);
+            var actor = new SharedSelections.Actor(uuid,
+                    player != null && server.getPlayerList().isOp(player.getGameProfile()));
             Path world = server.getWorldPath(LevelResource.ROOT);
             if (path.equals("/map/list")) {
                 fields(body);
-                return (Storage) () -> Map.of("items", SharedSelections.list(world).stream().map(MapAccess::record).toList());
+                return (Storage) () -> Map.of("items", SharedSelections.list(world).stream().map(row -> record(actor, row)).toList());
             }
             boolean save = path.equals("/map/save");
-            if (save) fields(body, "name", "path", "min", "max", "dimension");
+            boolean edit = path.equals("/map/edit");
+            boolean refresh = path.equals("/map/refresh");
+            if (path.equals("/map/delete")) {
+                fields(body, "id", "version");
+                return (Storage) () -> SharedSelections.delete(world, actor, body);
+            }
+            if (edit) {
+                fields(body, "id", "version", "name", "path", "replace");
+                if (!body.has("replace") || !body.get("replace").isJsonPrimitive()
+                        || !body.getAsJsonPrimitive("replace").isBoolean()) {
+                    throw new IllegalArgumentException("Expected replace boolean");
+                }
+                if (!body.get("replace").getAsBoolean()) {
+                    return (Storage) () -> record(actor, SharedSelections.rename(world, actor, body));
+                }
+            } else if (refresh) fields(body, "id", "version");
+            else if (save) fields(body, "name", "path", "min", "max", "dimension");
             else fields(body, "id");
-            if (body.has("id")) {
+            if (edit || refresh) {
+                // Recheck the version on publication. Operator status is sampled again on the final scan tick.
+                if (original == null) {
+                    try {
+                        original = refresh ? SharedSelections.refreshSource(world, body)
+                                : SharedSelections.manageable(world, actor, body);
+                    } catch (IOException ex) {
+                        throw new IllegalStateException("Map storage unavailable");
+                    }
+                }
+            } else if (body.has("id")) {
                 String id = string(body, "id");
-                return (Storage) () -> record(path.equals("/map/scan")
+                return (Storage) () -> record(actor, path.equals("/map/scan")
                         ? SharedSelections.snapshot(world, id) : SharedSelections.get(world, id));
             }
-            ServerPlayer player = server.getPlayerList().getPlayer(uuid);
-            if (player == null) throw new IllegalArgumentException("本人不在线，请先加入游戏。");
-            String name = player.getGameProfile().getName();
-            Map<String, Object> area = current(player);
+            if (!refresh && player == null) throw new IllegalArgumentException("本人不在线，请先加入游戏。");
+            String name = refresh ? (String) original.get("ownerName") : player.getGameProfile().getName();
+            Map<String, Object> area = refresh ? original : current(player);
             JsonObject box = ArchivoxBridge.JSON.toJsonTree(area).getAsJsonObject();
             if (path.equals("/map/live")) {
                 var result = new HashMap<>(area);
@@ -274,7 +306,8 @@ final class MapAccess {
             Object result = scan.advance();
             if (result == null) return null;
             List<?> blocks = (List<?>) ((Map<?, ?>) result).get("blocks");
-            if (save) return (Storage) () -> record(SharedSelections.save(world, uuid, name, body, area, blocks));
+            if (refresh) return (Storage) () -> record(actor, SharedSelections.refresh(world, body, blocks));
+            if (save || edit) return (Storage) () -> record(actor, SharedSelections.save(world, actor, name, body, area, blocks));
             var data = new HashMap<>(area);
             data.put("blocks", blocks);
             data.put("player", name);

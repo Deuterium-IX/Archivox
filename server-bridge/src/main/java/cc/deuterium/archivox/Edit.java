@@ -210,6 +210,20 @@ final class Edit {
         return Map.of("id", id.toString(), "count", applied);
     }
 
+    boolean touches(Map<String,Object> snapshot) {
+        if (!level.dimension().location().toString().equals(snapshot.get("dimension"))) return false;
+        int[] lo = (int[]) snapshot.get("min"), hi = (int[]) snapshot.get("max");
+        if (region.max().getX() < lo[0] || region.min().getX() > hi[0]
+                || region.max().getY() < lo[1] || region.min().getY() > hi[1]
+                || region.max().getZ() < lo[2] || region.min().getZ() > hi[2]) return false;
+        for (Change change : changes) {
+            BlockPos p = change.pos();
+            if (p.getX() >= lo[0] && p.getX() <= hi[0] && p.getY() >= lo[1] && p.getY() <= hi[1]
+                    && p.getZ() >= lo[2] && p.getZ() <= hi[2]) return true;
+        }
+        return false;
+    }
+
     private void validate(JsonArray row) {
         if (row.size() != 5) throw new IllegalArgumentException("Expected [x,y,z,expected,new]");
         BlockPos pos = Region.position(row);

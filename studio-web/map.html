@@ -29,7 +29,8 @@
     <div><div class="row"><span id="badge"></span><span id="sourceInfo"></span></div>
       <h1 id="title"></h1><div id="metrics"></div>
     </div>
-    <button id="back" hidden>回到我的实时选区</button>
+    <div class="snapshotActions"><div id="manage" class="controls" hidden></div>
+    <button id="back" hidden>回到我的实时选区</button></div>
     <button id="save" class="primary" disabled>保存并共享</button>
   </section>
   <section id="stage">
@@ -58,21 +59,36 @@
 </main>
 <main id="library" hidden>
   <div class="source"><div><h1>选区库</h1><span id="current"></span></div><button id="libraryBack">回到我的实时选区</button></div>
-  <p>打开共享快照后，网页与 MCP 一起切换。快照保留保存时的方块，不随游戏更新。</p>
+  <p>打开快照后，可在 Codex 中围绕该区域讨论设计。所有已配对玩家都能按原范围刷新快照，作者和在线 OP 可以编辑或删除。Agent 施工或撤销后会自动刷新受影响的快照。</p>
   <section class="catalog">
     <aside><h2>共享目录</h2><div id="tree"></div></aside>
-    <section class="list"><h2 id="folder"></h2><div class="entry headings"><span>名称</span><span>作者</span><span>保存时间</span><span>尺寸</span></div><div id="items"></div></section>
+    <section class="list"><h2 id="folder"></h2><div class="record headings"><div class="entry"><span>名称</span><span>作者</span><span>更新时间</span><span>尺寸</span></div><span>管理</span></div><div id="items"></div></section>
   </section>
 </main>
 <dialog id="saveDialog">
   <form id="saveForm">
     <h2>保存共享快照</h2>
-    <p>此刻的选区将作为静态快照，向所有已配对用户公开。后续实时变化仍仅自己可见。</p>
+    <p>所有已配对玩家都能查看和刷新这份快照。Agent 施工和撤销后自动更新。你之后用木斧选择的范围仍然私有。</p>
     <label>选区名称<input name="name" required maxlength="64" placeholder="例如，山间车站"></label>
     <label>共享目录<input name="path" required list="paths" placeholder="例如，公共建筑 / 车站"><datalist id="paths"></datalist></label>
     <p>用 / 分隔 1–8 级目录，每级最多 32 字。</p>
     <p role="alert" class="error"></p>
     <div class="actions"><button type="button" id="cancelSave">取消</button><button class="primary">确认共享</button></div>
+  </form>
+</dialog>
+<dialog id="manageDialog" aria-labelledby="manageTitle">
+  <form id="manageForm">
+    <h2 id="manageTitle"></h2>
+    <div class="target"><b id="targetName"></b><div id="targetBounds"></div></div>
+    <p id="manageNote"></p>
+    <fieldset id="editFields" disabled hidden>
+      <label>选区名称<input name="name" required maxlength="64"></label>
+      <label>共享目录<input name="path" required list="paths" placeholder="用 / 分隔 1–8 级目录"></label>
+      <label class="check"><input name="replace" type="checkbox">使用我的实时木斧选区重划范围</label>
+      <p>勾选后将公开提交时的木斧范围和方块，覆盖原快照。请先在游戏中选好两个对角。</p>
+    </fieldset>
+    <p role="alert" class="error"></p>
+    <div class="actions"><button type="button" id="cancelManage">取消</button><button class="primary"></button></div>
   </form>
 </dialog>
 <div id="toast" hidden role="status"></div>

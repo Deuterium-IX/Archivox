@@ -29,7 +29,15 @@ small{color:var(--green);font-size:11px;letter-spacing:2px;font-weight:750;displ
 code{padding:3px 6px;background:var(--mint);border-radius:5px;color:var(--green)}
 dialog::backdrop{background:#11251e66}
 label{display:block;font-weight:600;margin:17px 0 8px}
-input:not([type=range]){width:100%;border:1px solid #cfdad3;border-radius:9px;padding:11px;margin-top:7px;background:#fcfdfc;font-weight:400}
+input:not([type=range],[type=checkbox]){width:100%;border:1px solid #cfdad3;border-radius:9px;padding:11px;margin-top:7px;background:#fcfdfc;font-weight:400}
+fieldset{min-width:0;border:0;padding:0;margin:0}
+.target{margin-top:16px;background:#f3f7f5;border-radius:10px;overflow-wrap:anywhere;padding:12px 14px}
+#targetBounds,.check+p{font-size:13px;color:var(--muted);margin-top:5px}
+.check{display:flex;align-items:center;gap:8px}
+.check input{margin:0;width:17px;height:17px;accent-color:var(--green)}
+.check:has(:checked)+p{color:#93510a}
+button.danger{background:#ac392d;border-color:#ac392d}
+button.danger:hover{background:#883328}
 .error{color:#a43722;margin:10px 0}
 .actions{justify-content:flex-end;margin-top:22px}
 .actions button{flex:1;padding-block:11px}
@@ -74,27 +82,44 @@ aside{background:#fbfcfb;border-right:1px solid var(--line)}
 #tree summary:before{content:'▸';padding:4px}
 #tree details[open]>summary:before{content:'▾'}
 #tree summary button{padding-left:7px}
-.entry{width:100%;display:grid;grid-template-columns:minmax(120px,2fr) 1fr 145px 118px;text-align:left;gap:10px;padding:16px 9px;align-items:center;border:0;border-bottom:1px solid var(--line);border-radius:0;font-size:13px;font-weight:400;color:var(--muted);white-space:normal}
+.snapshotActions,.controls{display:flex;align-items:center;gap:4px;flex:none}
+.snapshotActions{gap:12px}
+.controls button{border:none;background:transparent;color:var(--green);padding:7px;font-size:13px}
+.controls button:hover{background:var(--mint)}
+.controls [data-action=delete]{color:#a43722}
+.controls [data-action=delete]:hover{background:#feeeea}
+.record{display:grid;grid-template-columns:minmax(0,1fr) 146px;align-items:center;border-bottom:1px solid var(--line);gap:6px}
+.entry{width:100%;display:grid;grid-template-columns:minmax(110px,2fr) 1fr 122px 110px;text-align:left;gap:10px;padding:16px 9px;align-items:center;border:0;border-radius:9px;font-size:13px;font-weight:400;color:var(--muted);white-space:normal}
+.entry[aria-current]{background:#f1f8f4;box-shadow:inset 3px 0 var(--green)}
 .entry span{overflow-wrap:anywhere}
 .entry b{display:block;color:var(--ink);font-size:15px}
-.headings{font-size:12px;padding-block:9px;pointer-events:none}
+.headings,.headings .entry{font-size:12px;color:var(--muted);pointer-events:none}
+.headings .entry{padding-block:9px}
+.headings>span{padding-left:7px}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#203c35;color:white;padding:12px 19px;border-radius:10px;max-width:90%;overflow-wrap:anywhere;box-shadow:0 7px 20px #1b403621}
-@media(max-width:900px){
+@media(max-width:980px){
   .entry{grid-template-columns:1fr auto;gap:3px 12px}
   .headings{display:none}
-  .entry span:nth-child(even){text-align:right}
-  .entry span:nth-last-child(-n+2){font-size:12px}
+  .entry>span:nth-child(even){text-align:right}
+  .entry>span:nth-last-child(-n+2){font-size:12px}
   aside,.list{padding:13px}
   #workspace{padding-block:14px;gap:10px}
   header{gap:15px}
   nav{gap:3px}
+}
+@media(max-width:760px){
+  .record{grid-template-columns:1fr;gap:0;padding-block:5px}
+  .entry{padding-block:8px}
+  .record .controls{justify-self:end}
+  .source{flex-wrap:wrap;gap:6px}
+  .snapshotActions{flex-wrap:wrap;gap:6px;max-width:100%}
+  #workspace{min-height:630px}
 }
 @media(max-width:580px){
   header{height:auto;flex-wrap:wrap;gap:0;padding-top:8px}
   nav{order:3;width:100%;height:40px}
   #workspace{height:calc(100dvh - 86px);min-height:610px}
   #welcome{min-height:calc(100dvh - 50px)}
-  .source{flex-wrap:wrap;gap:6px}
   .source h1{font-size:19px}
   .source button,.group button,.cut select,.cut button{font-size:13px;padding:7px 8px}
   .cut{width:94%;gap:4px}

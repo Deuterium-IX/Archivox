@@ -46,15 +46,16 @@ test('local Codex stdio tool can follow an explicit player on a configured bridg
   const child=spawn(process.execPath,[join(import.meta.dirname,'map-mcp.mjs')],{cwd:dir,windowsHide:true,
     env:{...process.env,CODEX_HOME:dir,ARCHIVOX_HOME:dir}});
   let out='';child.stdout.on('data',part=>out+=part);
-  child.stdin.end([['tools/list',{}],['tools/call',{name:'read_selection'}]].map(([method,params],id)=>JSON.stringify({id,method,params,jsonrpc:'2.0'})).join('\n')+'\n');
+  child.stdin.end([['tools/list',{}],['tools/call',{name:'read_selection'}],['tools/call',{name:'read_selection',arguments:{expectedRevision:'stale'}}]].map(([method,params],id)=>JSON.stringify({id,method,params,jsonrpc:'2.0'})).join('\n')+'\n');
   const [code]=await once(child,'close');assert.equal(code,0);
   assert(!out.includes(token));
-  const [list,read]=out.trim().split('\n').map(s=>JSON.parse(s).result);
+  const [list,read,stale]=out.trim().split('\n').map(s=>JSON.parse(s).result);
   assert.deepEqual(list.tools.map(t=>t.name),['read_selection','show_map']);
   const reply=JSON.parse(read.content[0].text);
   assert.equal(reply.player,'Builder2');
+  assert(stale.isError);assert.match(stale.content[0].text,/已改变/);
   assert.equal(reply.count,1);assert.equal(JSON.parse(await readFile(reply.path)).blocks.length,1);
-  assert.deepEqual(calls,['/map/live','/map/scan','/map/live']);
+  assert.deepEqual(calls,Array(2).fill(['/map/live','/map/scan','/map/live']).flat());
 });
 test('private live map, shared static snapshot, return to live, player isolation',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'ax-private-'));
@@ -68,12 +69,13 @@ test('private live map, shared static snapshot, return to live, player isolation
     if(route==='list')return {items:[saved.info]};
     if(route==='save'){
       assert.deepEqual(body.path,['村庄','港口']);
-      saved={info:{...body,ownerName:'B',id:'01234567-0000-4000-8000-000000000001'},state:live};
+      saved={info:{...body,ownerName:'B',ownerUuid:'not-abc',version:'v1',id:'01234567-0000-4000-8000-000000000001'},state:live};
       return saved.info;
     }
+    if(route==='refresh'){assert.deepEqual(body,{id:saved.info.id,version:'v1'});return saved.info}
     if(missing&&body.id)throw Error('Unavailable');
     if(route==='live')return body.id?saved.info:{...box,uuid:'abc',player:'A'};
-    if(route==='scan')return {...box,blocks:[[1,1,1,'minecraft:'+(body.id?saved.state:live)]]};
+    if(route==='scan')return {...box,version:body.id?saved.info.version:undefined,blocks:[[1,1,1,'minecraft:'+(body.id?saved.state:live)]]};
     throw Error('Unsupported request');
   };
   const open=player=>personal({server,player},{home:dir,call});
@@ -85,7 +87,15 @@ test('private live map, shared static snapshot, return to live, player isolation
   live='sand';
   await f.operation('switch',{id:row.id});await f.tick();
   assert.equal(f.get('source').blocks[0][3],'minecraft:stone');
-  assert.equal(f.get('source').mode,'snapshot');
+  const source=f.get('source');
+  assert.equal(source.mode,'snapshot');
+  assert.equal(source.viewer,'A');
+  assert.equal(source.owner,'B');
+  assert.equal(source.selectionName,'码头');
+  assert.deepEqual(source.folders,['村庄','港口']);
+  assert.equal(f.status().active.canManage,false);
+  await f.operation('refresh',{id:row.id,version:'v1',ownerName:'attacker'});await f.tick();
+  for(const op of ['edit','delete'])await assert.rejects(f.operation(op,{id:row.id,version:'v1'}),/仅创建者/);
   await assert.rejects(f.operation('save',{revision:f.status().revision}));
   const other=await open('B');
   await assert.rejects(other.operation('library'));
@@ -98,4 +108,33 @@ test('private live map, shared static snapshot, return to live, player isolation
   assert.equal(mcp.get('source').mode,'snapshot');
   await mcp.operation('switch',{id:null});await mcp.tick();
   assert.equal(mcp.get('source').blocks[0][3],'minecraft:sand');
+});
+test('creator can manage the active snapshot with conflict protection and explicit return to live',async t=>{
+  const home=await mkdtemp(join(tmpdir(),'ax-owner-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const id='01234567-0000-4000-8000-000000000001';
+  const box={dimension:'minecraft:overworld',min:[1,60,1],max:[4,64,4]};
+  let item={...box,id,ownerUuid:'me',ownerName:'Mine',version:'v1',name:'A',path:['库']};
+  const f=await personal({server:'http://127.0.0.1:18765'},{home,call:async(_,route,body)=>{
+    if(route==='pair')return {player:'Mine',uuid:'me',token:'fixture'};
+    if(route==='live')return body.id?item:{...box,uuid:'me'};
+    if(route==='scan')return {...(body.id?item:box),blocks:[]};
+    assert.equal(body.version,item.version);
+    if(route==='edit')return item={...item,...body,version:'v2'};
+    if(route==='refresh')return item={...item,version:'v3'};
+    if(route==='delete')return {ok:true};
+    throw Error(route);
+  }});
+  await f.operation('pair',{code:'012345abcdef'});await f.tick();
+  await f.operation('switch',{id});await f.tick();
+  const revision=f.get('source').revision;
+  assert.equal(f.status().active.canManage,true);
+  await f.operation('edit',{id,version:'v1',name:'B',path:['水岸'],replace:false});await f.tick();
+  assert.equal(f.get('source').selectionName,'B');
+  assert.notEqual(f.get('source').revision,revision);
+  await assert.rejects(f.operation('delete',{id,version:'v1'}),/已更新/);
+  await f.operation('refresh',{id,version:'v2'});await f.tick();
+  assert.equal(f.get('source').snapshotVersion,'v3');
+  await f.operation('delete',{id,version:'v3'});await f.tick();
+  assert.equal(f.get('source').mode,'live');
 });

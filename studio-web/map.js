@@ -2,7 +2,9 @@ const $=id=>document.getElementById(id);
 const nav=document.querySelector('nav');
 const text=(id,value)=>{$(id).textContent=value};
 const fmt=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
-const stamp=item=>item.createdAt?fmt.format(new Date(item.createdAt)):'加载中';
+const updated=item=>item.updatedAt||item.createdAt;
+const stamp=item=>updated(item)?fmt.format(new Date(updated(item))):'加载中';
+const bounds=item=>item.dimension.replace(/^minecraft:/,'')+' · ('+item.min.join(', ')+') → ('+item.max.join(', ')+')';
 const size=item=>item.max.map((n,i)=>n-item.min[i]+1).join(' × ');
 let generation=0,timer,notice,source,model,scene,key,place,working=false;
 let records=[],folder=[],page='view';
@@ -13,7 +15,7 @@ function notify(message){
   notice=setTimeout(()=>$('toast').hidden=true,4800);
 }
 async function api(url,data){
-  const options={cache:'no-store',signal:AbortSignal.timeout(30000)};
+  const options={cache:'no-store',signal:AbortSignal.timeout(data?95000:30000)};
   if(data)Object.assign(options,{method:'POST',headers:{'content-type':'application/json','x-archivox':'map'},body:JSON.stringify(data)});
   const response=await fetch(url,options);
   const result=await response.json();
@@ -46,7 +48,9 @@ function describe(s){
   text('title',item?item.name:'我的实时选区');
   text('badge',item?'共享快照':'私有实时');
   $('badge').classList.toggle('shared',!!item);
-  text('sourceInfo',item?item.ownerName+' · '+stamp(item)+' · 不随游戏更新':s.player+' · 仅自己可见');
+  text('sourceInfo','Codex 当前选区 · '+(item?item.ownerName+' · 更新于 '+stamp(item)+' · 施工后自动刷新':s.player+' · 仅自己可见'));
+  controls($('manage'),item);
+  $('back').parentElement.hidden=!item;
   $('back').hidden=!item;
   $('save').hidden=!!item;
   $('guide').hidden=!!item;
@@ -92,6 +96,10 @@ async function sync(){
     if(!s.paired){
       visible(false);
       show('pair');
+      if(s.scope===null){
+        $('pairForm').querySelector('.error').textContent=s.message;
+        timer=setTimeout(sync,2000);
+      }
       return;
     }
     show('view');
@@ -120,7 +128,7 @@ async function sync(){
     model=result;
     if(keep)slice();
     else{resetSlice();viewpoint('home')}
-    text('metrics',result.dimension.replace(/^minecraft:/,'')+'　·　'+size(result)+'　·　'+result.blocks.length.toLocaleString('zh-CN')+' 个方块');
+    text('metrics',bounds(result)+'　·　'+size(result)+'　·　'+result.blocks.length.toLocaleString('zh-CN')+' 个方块');
     text('inspect','点击方块查看材质');
     place=location;
     key=next;
@@ -193,18 +201,25 @@ $('save').onclick=async()=>{
   savingRevision=model.revision;
   $('saveForm').querySelector('.error').textContent='';
   dialog.showModal();
+  await loadPaths();
+};
+async function loadPaths(){
   try{
     const {items}=await api('/library');
     const paths=new Set(items.flatMap(item=>item.path.map((_,i)=>item.path.slice(0,i+1).join('/'))));
     $('paths').replaceChildren(...Array.from(paths,p=>new Option(p,p)));
   }catch{$('paths').replaceChildren()}
-};
+}
 $('cancelSave').onclick=()=>{if(!working)dialog.close()};
 dialog.oncancel=e=>{if(working)e.preventDefault()};
-formAction('saveForm',async fields=>{
+function labels(fields){
   const name=fields.get('name').trim();
   const path=fields.get('path').split('/').map(x=>x.trim());
   if(!name||path.length>8||path.some(x=>!x||x.length>32))throw Error('请填写名称和有效的分级目录');
+  return {name,path};
+}
+formAction('saveForm',async fields=>{
+  const {name,path}=labels(fields);
   if(model?.revision!==savingRevision)throw Error('选区已更新，请关闭后重新保存');
   await api('/save',{name,path,revision:savingRevision});
   dialog.close();
@@ -215,6 +230,61 @@ function el(tag,value){
   if(value!=null)node.textContent=value;
   return node;
 }
+const actions={
+  refresh:['刷新','将按原坐标重新读取服务器上的方块，覆盖这份快照。所有已配对玩家都将看到更新后的内容。你的木斧选区保持不变。','已为所有玩家刷新快照'],
+  edit:['编辑','修改名称和目录会保留已保存的方块。','快照已更新'],
+  delete:['删除','所有人都将无法再打开这份快照。删除后无法恢复，游戏中的方块不受影响。','快照已删除']
+};
+const manage=$('manageDialog'),form=$('manageForm');
+let operation;
+function controls(group,item){
+  group.hidden=!item?.version;
+  const key=group.hidden?'':JSON.stringify([item.id,item.version,item.canManage]);
+  if(group.dataset.key===key)return;
+  group.dataset.key=key;
+  group.replaceChildren();
+  if(group.hidden)return;
+  for(const [action,[label]] of Object.entries(actions)){
+    if(action!=='refresh'&&!item.canManage)continue;
+    const button=el('button',label);
+    button.dataset.action=action;
+    button.onclick=()=>openAction(item,action);
+    group.append(button);
+  }
+}
+function openAction(item,action){
+  if(working||(!item.canManage&&action!=='refresh'))return;
+  operation={item,action};
+  const [label,note]=actions[action],editing=action==='edit';
+  form.reset();
+  text('manageTitle',label+'共享快照');
+  text('targetName',item.path.join(' / ')+' / '+item.name);
+  text('targetBounds',bounds(item));
+  text('manageNote',note);
+  $('editFields').hidden=$('editFields').disabled=!editing;
+  if(editing){
+    form.elements.name.value=item.name;
+    form.elements.path.value=item.path.join(' / ');
+    loadPaths();
+  }
+  form.querySelector('.error').textContent='';
+  const submit=form.querySelector('.primary');
+  submit.textContent=editing?'保存修改':'确认'+label;
+  submit.classList.toggle('danger',action==='delete');
+  manage.showModal();
+}
+$('cancelManage').onclick=()=>{if(!working)manage.close()};
+manage.oncancel=e=>{if(working)e.preventDefault()};
+formAction('manageForm',async fields=>{
+  const {item:{id,version},action}=operation;
+  const body={id,version};
+  if(action==='edit')Object.assign(body,labels(fields),{replace:fields.has('replace')});
+  await api('/'+action,body);
+  manage.close();
+  notify(actions[action][2]);
+  if(page==='library')await library();
+  else await sync();
+});
 const inside=(path,root)=>root.every((v,i)=>v===path[i]);
 function drawList(){
   text('folder',folder.join(' / ')||'全部快照');
@@ -224,7 +294,14 @@ function drawList(){
     name.append(el('b',item.name),el('span',item.path.join(' / ')));
     row.append(name,el('span',item.ownerName),el('span',stamp(item)),el('span',size(item)));
     row.onclick=()=>switchTo(item.id);
-    return row;
+    const record=el('div'),group=el('div');
+    record.className='record';
+    if(item.id===source.active?.id)row.setAttribute('aria-current','true');
+    row.title=bounds(item);
+    group.className='controls';
+    controls(group,item);
+    record.append(row,group);
+    return record;
   });
   $('items').replaceChildren(...(rows.length?rows:[el('p','暂无共享快照')]));
 }
@@ -263,23 +340,27 @@ function drawTree(){
   $('tree').replaceChildren(all);
   add($('tree'),root,[]);
 }
-$('libraryTab').onclick=async()=>{
-  if(working)return;
+$('libraryTab').onclick=()=>{if(!working)library()};
+async function library(){
   stop();
   const ticket=generation;
   show('library');
-  $('libraryBack').hidden=!source.active;
-  text('current',source.active?'当前快照 · '+source.active.ownerName+' / '+source.active.name:'当前为我的私有实时选区');
+  $('libraryBack').hidden=true;
+  text('current','');
   $('tree').replaceChildren();
   text('items','正在读取…');
   text('folder','全部快照');
   try{
-    const result=await api('/library');
+    const [result,status]=await Promise.all([api('/library'),api('/sync')]);
     if(ticket!==generation)return;
-    records=result.items.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+    source=status;
+    records=result.items.sort((a,b)=>updated(b).localeCompare(updated(a)));
+    const active=records.find(item=>item.id===status.active?.id)||status.active;
+    $('libraryBack').hidden=!active;
+    text('current','Codex 当前选区 · '+(active?active.ownerName+' / '+active.name:'我的私有实时选区'));
     folder=[];
     drawTree();
     drawList();
   }catch(e){if(ticket===generation)text('items',e.message)}
-};
+}
 sync();
